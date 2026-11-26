@@ -1,0 +1,39 @@
+name: Deploy Backend to Hugging Face Spaces
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-hf-backend.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy-hf-space:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Hugging Face Space Build Directory
+        run: |
+          mkdir -p /tmp/hf-space
+          cp -r backend/* /tmp/hf-space/
+          cp backend/Dockerfile.hf /tmp/hf-space/Dockerfile
+          cp backend/README.hf.md /tmp/hf-space/README.md
+
+      - name: Push Backend to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_USERNAME: ${{ secrets.HF_USERNAME }}
+          HF_SPACE_NAME: ${{ secrets.HF_SPACE_NAME }}
+        run: |
+          cd /tmp/hf-space
+          git init
+          git config user.name "GitHub Actions CI/CD"
+          git config user.email "actions@github.com"
+          git checkout -b main
+          git add .
+          git commit -m "Deploy OOD-Verify Arena backend from commit ${{ github.sha }}"
+          git push --force https://${HF_USERNAME}:${HF_TOKEN}@huggingface.co/spaces/${HF_USERNAME}/${HF_SPACE_NAME} main

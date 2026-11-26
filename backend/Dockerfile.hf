@@ -1,0 +1,24 @@
+FROM python:3.11-slim
+
+# Create non-root user (UID 1000) required by Hugging Face Spaces security policy
+RUN useradd -m -u 1000 user
+
+WORKDIR /app
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r /app/requirements.txt
+
+COPY . /app
+
+# Ensure persistent runtime results directory exists and is owned by non-root user
+RUN mkdir -p /app/results && chown -R user:user /app
+
+USER user
+ENV HOME=/home/user \
+    PATH=/home/user/.local/bin:$PATH \
+    PYTHONUNBUFFERED=1
+
+EXPOSE 7860
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]

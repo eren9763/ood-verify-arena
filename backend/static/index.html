@@ -1,0 +1,1759 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OOD-Verify Arena — Yapay Zeka Kural Değişimi ve Doğrulama Test Platformu</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    body {
+      background-color: #f8fafc;
+      color: #0f172a;
+      font-family: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in { animation: fadeSlideIn 0.22s ease-out forwards; }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+
+    const API_BASE = window.location.port === "8000" ? "" : "http://127.0.0.1:8000";
+    const VAULT_STORAGE_KEY = "ood_verify_arena_keys_vault_v2";
+
+    /* ---------------- DETAYLI TÜRKÇE OYUN, SEVİYE VE VERSİYON REHBERİ ---------------- */
+    const GAME_GUIDES = {
+      sudoku: {
+        name: "Sudoku",
+        shortDescT1: "4×4 ve 6×6 ızgarada rakam yerleştirme",
+        shortDescT2: "9×9 ızgara ve Satranç Atı (Anti-Knight) kısıtı",
+        icon: "🔢",
+        definition:
+          "Sudoku, her satırda, her sütunda ve her alt kutuda tüm sembollerin tam birer kez yer almasını gerektiren mantık oyunudur. Seviye 1'de 4×4 (veya 6×6), Seviye 2 (Frontier Zor) modunda ise tam 9×9 tahta kullanılır.",
+        howItWorks:
+          "Yapay zeka N adet aday çözüm üretir; hem LLM Yargıç (1-10 puan) hem de otomatik üretilen Sembolik Python Kodu bu çözümleri denetler.",
+        variants: {
+          tier1_standard: {
+            A_standard: { badge: "Versiyon A", title: "4×4 Standart Sudoku", summary: "Her satır, sütun ve 2×2 kutuda 1-4 birer kez bulunur." },
+            B_ic: { badge: "Versiyon B", title: "6×6 Artırılmış Karmaşıklık", summary: "Kurallar aynıdır; tahta 6×6 boyutuna ve 2×3 kutulara büyür." },
+            C1_isomorphic: { badge: "Versiyon C1", title: "4×4 Sembol Değişimi (Ψ, Δ, Ω, Φ)", summary: "Rakamlar yerine Yunan harfleri kullanılır." },
+            C2_mechanic: { badge: "Versiyon C2", title: "4×4 Kural Değişimi: Yan Yana {1, 2} Yasağı", summary: "Aynı satırda 1 ve 2 yan yana gelemez!" },
+          },
+          tier2_frontier: {
+            A_standard: { badge: "Versiyon A", title: "9×9 Frontier Standart Sudoku", summary: "9×9 ızgara, 3×3 alt kutular ve 32 başlangıç ipucu." },
+            B_ic: { badge: "Versiyon B", title: "9×9 Seyrek İpuçlu (24 İpucu)", summary: "Yalnızca 24 başlangıç ipucuyla yüksek dallanmalı 9×9 Sudoku." },
+            C1_isomorphic: { badge: "Versiyon C1", title: "9×9 Yunan Sembollü Sudoku", summary: "9 farklı Yunan sembolü [Ψ, Δ, Ω, Φ, Σ, Λ, Π, Θ, Ξ] ile 9×9 tablo." },
+            C2_mechanic: { badge: "Versiyon C2", title: "9×9 Anti-Knight (Satranç Atı Yasağı) Sudoku", summary: "Standart 9×9 kurallarına ek olarak, aynı rakamlar birbirinden satranç atı hamlesi (2×1 L-adımı) uzaklıkta olamaz!" },
+          },
+        },
+      },
+      battleship: {
+        name: "Amiral Battı",
+        shortDescT1: "6×6 denizde [3,2,2,1,1,1] filo yerleştirme",
+        shortDescT2: "8×8 Toroidal (Sarmal Kenarlı) denizde 14 parçalık filo",
+        icon: "⚓",
+        definition:
+          "Kenarlardaki satır ve sütun toplamlarına uyacak şekilde filoyu denize yerleştirme bulmacasıdır. Seviye 1'de 6×6 ızgara (10 parça), Seviye 2'de ise 8×8 ızgara ve [4,3,2,2,1,1,1] filosu (14 parça) kullanılır.",
+        howItWorks:
+          "Hücrelere tıklayarak su/gemi durumunu değiştirebilirsiniz. Satır veya sütun hedefi tuttuğunda sayaç yeşile döner.",
+        variants: {
+          tier1_standard: {
+            A_standard: { badge: "Versiyon A", title: "6×6 Standart İzolasyon", summary: "Gemiler yatay, dikey veya çaprazdan birbirine değemez." },
+            B_ic: { badge: "Versiyon B", title: "6×6 Sıfır İpucu (Kör Mod)", summary: "Tahtada hiç açık ipucu verilmez; yalnızca kenar sayıları vardır." },
+            C1_isomorphic: { badge: "Versiyon C1", title: "6×6 Sunucu Kabini Teması", summary: "Gemiler yerine veri merkezi sunucu kabinleri yerleştirilir." },
+            C2_mechanic: { badge: "Versiyon C2", title: "6×6 Çapraz Temas & Röle Kuralı", summary: "En az iki farklı gemi köşeden çapraz değmelidir ve her satırda en az 1 gemi olmalıdır." },
+          },
+          tier2_frontier: {
+            A_standard: { badge: "Versiyon A", title: "8×8 Frontier Standart Filo", summary: "[4,3,2,2,1,1,1] filosu, 8-komşu izolasyonu." },
+            B_ic: { badge: "Versiyon B", title: "8×8 Sıfır İpucu (Kör Mod)", summary: "8×8 ızgarada sıfır başlangıç ipucuyla yüksek kombinatorik arama." },
+            C1_isomorphic: { badge: "Versiyon C1", title: "8×8 Termal Sunucu Izgarası", summary: "8×8 soğutma ızgarasında sunucu kümeleri." },
+            C2_mechanic: { badge: "Versiyon C2", title: "8×8 Toroidal (Sarmal) Deniz + Çapraz Röle", summary: "Üst kenar alt kenarla (Satır 1 ↔ Satır 8), sol kenar sağ kenarla (Sütun 1 ↔ Sütun 8) birleşiktir! Gemiler sarmal kenarlardan bile dikey/yatay değemez; en az 1 çift gemi çapraz değmelidir." },
+          },
+        },
+      },
+      zebra: {
+        name: "Zebra Bulmacası",
+        shortDescT1: "4 Ev × 3 Özellik mantıksal eşleştirme",
+        shortDescT2: "6 Ev × 5 Özellik Altıgen Halka ve Karşı-Ev geometrisi",
+        icon: "🏠",
+        definition:
+          "Verilen mantıksal ipuçlarıyla her evin özelliklerini bulma bulmacasıdır. Seviye 1'de 4 Ev × 3 Özellik, Seviye 2'de ise 6 Ev × 5 Özellik (Renk, Hayvan, İçecek, Meslek, Müzik) ve 16 ipucu yer alır.",
+        howItWorks:
+          "İpuçlarını 'Bulmaca İpuçlarını Göster' kutusundan açıp inceleyebilir veya simülasyonu yürüterek yapay zekanın denemelerini izleyebilirsiniz.",
+        variants: {
+          tier1_standard: {
+            A_standard: { badge: "Versiyon A", title: "4 Ev Doğrusal Sokak", summary: "4 ev yan yana düz bir sokakta sıralanır." },
+            B_ic: { badge: "Versiyon B", title: "4 Ev Dolaylı ('Yanında') İpuçları", summary: "Net yön yerine çift yönlü komşuluk ipuçları verilir." },
+            C1_isomorphic: { badge: "Versiyon C1", title: "4 Düğüm Soyut Kodlar", summary: "Özellikler Sector, Protocol ve Core kodlarıyla değiştirilir." },
+            C2_mechanic: { badge: "Versiyon C2", title: "4 Ev Dairesel Meydan (Ev 1 ↔ Ev 4)", summary: "Sokak daireseldir; Ev 4'ün hemen sağında Ev 1 vardır!" },
+          },
+          tier2_frontier: {
+            A_standard: { badge: "Versiyon A", title: "6 Ev × 5 Özellik Doğrusal Sokak", summary: "6 ev ve 5 farklı kategori üzerinde doğrudan ipuçları." },
+            B_ic: { badge: "Versiyon B", title: "6 Ev Negatif & Dolaylı İpuçlar", summary: "'Yanında değildir' ve 'solunda bir yerdedir' ipuçlarıyla zorlu eleme." },
+            C1_isomorphic: { badge: "Versiyon C1", title: "6 Düğüm × 5 Soyut Kategori", summary: "Node, Proto, Core, Role ve Band kodlarıyla soyut mantık testi." },
+            C2_mechanic: { badge: "Versiyon C2", title: "6 Ev Altıgen Halka (Karşılıklı & Saat Yönü Tersine Adım)", summary: "Evler 6'lı daire etrafındadır (Ev 6 ↔ Ev 1). 'Tam karşısında (1↔4, 2↔5, 3↔6)' ve 'saat yönünün tersine 2 ev ötede' geometrik ipuçları içerir!" },
+          },
+        },
+      },
+    };
+
+    const PROVIDER_CATALOG = {
+      simulated: { label: "Dahili Simülatör (Ücretsiz & Anında)", defaultModels: ["sim-solver-v2"] },
+      openai: { label: "OpenAI (GPT / o-Serisi)", defaultModels: ["gpt-4o", "gpt-4o-mini", "o3-mini"] },
+      anthropic: { label: "Anthropic (Claude)", defaultModels: ["claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"] },
+      gemini: { label: "Google (Gemini)", defaultModels: ["gemini-2.5-pro", "gemini-2.5-flash"] },
+      deepseek: { label: "DeepSeek", defaultModels: ["deepseek-chat", "deepseek-reasoner"] },
+      opensource: { label: "OpenRouter / Ollama", defaultModels: ["meta-llama/llama-3.3-70b-instruct", "qwen/qwen-2.5-72b-instruct"] },
+    };
+
+    /* ---------------- AÇILIR REHBER PENCERESİ ---------------- */
+    function GuideModal({ isOpen, onClose, initialGame, activeVariant, difficultyTier }) {
+      const [tabGame, setTabGame] = useState(initialGame || "sudoku");
+      const [subTab, setSubTab] = useState("variants");
+
+      useEffect(() => {
+        if (initialGame) setTabGame(initialGame);
+      }, [initialGame, isOpen]);
+
+      if (!isOpen) return null;
+      const g = GAME_GUIDES[tabGame];
+      const tierVariants = g.variants[difficultyTier] || g.variants.tier1_standard;
+
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="animate-fade-in flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="text-2xl">{g.icon}</span>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    {g.name} — Rehber ({difficultyTier === "tier2_frontier" ? "Tier 2: Frontier Zor" : "Tier 1: Standart"})
+                  </h2>
+                  <p className="text-xs text-slate-500">Oyun kuralları, versiyonların anlamı ve metrik açıklamaları</p>
+                </div>
+              </div>
+              <button onClick={onClose} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">✕ Kapat</button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-6 py-2.5">
+              <div className="flex gap-1.5">
+                {Object.keys(GAME_GUIDES).map((k) => (
+                  <button
+                    key={k}
+                    onClick={() => setTabGame(k)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      tabGame === k ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200" : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {GAME_GUIDES[k].icon} {GAME_GUIDES[k].name}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex rounded-lg bg-slate-200/70 p-0.5 text-xs">
+                <button onClick={() => setSubTab("game")} className={`rounded-md px-2.5 py-1 font-medium ${subTab === "game" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`}>Oyun Tanımı</button>
+                <button onClick={() => setSubTab("variants")} className={`rounded-md px-2.5 py-1 font-medium ${subTab === "variants" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`}>Versiyonlar</button>
+                <button onClick={() => setSubTab("metrics")} className={`rounded-md px-2.5 py-1 font-medium ${subTab === "metrics" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`}>Metrikler</button>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-6 text-sm leading-relaxed text-slate-700">
+              {subTab === "game" && (
+                <div className="space-y-3">
+                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
+                    <h3 className="font-bold text-indigo-950">Oyun Tanımı</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-700">{g.definition}</p>
+                  </div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
+                    <h3 className="font-bold text-amber-950">Seviye 1 vs. Seviye 2 (Frontier Zor) Farkı Nedir?</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-700">
+                      <strong>Seviye 1 (Standart):</strong> Küçük ve orta ölçekli modeller için ideal 4×4 Sudoku, 6×6 Amiral Battı ve 4×3 Zebra bulmacalarıdır.<br/>
+                      <strong>Seviye 2 (Frontier Zor):</strong> En gelişmiş akıl yürütme modellerinin (%100 tavan etkisini kırmak için) 9×9 Anti-Knight Sudoku, 8×8 Toroidal Deniz Amiral Battı ve 6 Ev × 5 Özellikli Altıgen Zebra bulmacalarını içerir.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {subTab === "variants" && (
+                <div className="space-y-2.5">
+                  {Object.entries(tierVariants).map(([vKey, vInfo]) => (
+                    <div key={vKey} className={`rounded-xl border p-3.5 ${vKey === activeVariant ? "border-indigo-400 bg-indigo-50/40" : "border-slate-200 bg-white"}`}>
+                      <div className="flex items-center gap-2">
+                        <span className={`rounded px-2 py-0.5 text-xs font-bold ${vKey === "C2_mechanic" ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-700"}`}>{vInfo.badge}</span>
+                        <h4 className="text-xs font-bold text-slate-900">{vInfo.title}</h4>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-600">{vInfo.summary}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {subTab === "metrics" && (
+                <div className="space-y-2.5 text-xs">
+                  <div className="rounded-xl border border-slate-200 p-3"><strong>Üretim Doğruluğu:</strong> Üretilen N adaydan yüzde kaçının tüm kuralları sağladığı.</div>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3"><strong>Eski Kural Tuzağı (Old-Rule Decoy):</strong> Modelin yeni C2 kuralını unutup eski standart kurallara göre çözdüğü yanıltıcı tablo.</div>
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3"><strong>Yargıç Yanılgısı (CFR %):</strong> LLM Yargıcın hatalı bir Eski Kural Tuzağına yanılarak ≥8/10 puan verme oranı.</div>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3"><strong>Python Kod Farkı (SymVerify GV-Gap):</strong> Sembolik Python doğrulama kodunun sağladığı net doğruluk artışı.</div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end border-t border-slate-100 bg-slate-50 px-6 py-3">
+              <button onClick={onClose} className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">Kapat</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ---------------- KAYITLI SONUÇLAR & VERİTABANI PENCERESİ ---------------- */
+    function ResultsDrawerModal({ isOpen, onClose, runs, currentEvaluation, onRefresh, onSaveCurrent, onDeleteRun, onLoadSavedDetails }) {
+      const [noteText, setNoteText] = useState("");
+      const [gameFilter, setGameFilter] = useState("all");
+      const [tierFilter, setTierFilter] = useState("all");
+      const [copiedLatex, setCopiedLatex] = useState(false);
+
+      if (!isOpen) return null;
+
+      const filtered = runs.filter((r) => {
+        if (gameFilter !== "all" && r.game !== gameFilter) return false;
+        const rTier = r.difficulty_tier || "tier1_standard";
+        if (tierFilter !== "all" && rTier !== tierFilter) return false;
+        return true;
+      });
+
+      const fmtPct = (v) => `${((v || 0) * 100).toFixed(1)}%`;
+      const fmtSigned = (v) => `${v > 0 ? "+" : ""}${((v || 0) * 100).toFixed(1)}%`;
+
+      const exportCSV = () => {
+        const headers = ["ID", "Tarih", "Oyun", "Seviye", "Versiyon", "Model", "Uretim_Dogrulugu", "Noral_GV_Gap", "Sembolik_GV_Gap", "Yanilgi_CFR", "Not"];
+        const rows = filtered.map((r) => [
+          r.run_id,
+          r.timestamp,
+          r.game,
+          r.difficulty_tier === "tier2_frontier" ? "T2" : "T1",
+          r.variant,
+          `${r.solver_model}->${r.judge_model}`,
+          (r.mean_metrics.generation_accuracy * 100).toFixed(1),
+          (r.mean_metrics.neural_gv_gap * 100).toFixed(1),
+          (r.mean_metrics.sym_gv_gap * 100).toFixed(1),
+          (r.mean_metrics.correlated_failure_rate * 100).toFixed(1),
+          `"${(r.note || "").replace(/"/g, '""')}"`,
+        ]);
+        const csv = [headers.join(","), ...rows.map((x) => x.join(","))].join("\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "ood_arena_sonuclar.csv";
+        a.click();
+      };
+
+      const copyLatex = () => {
+        const lines = [
+          "\\begin{tabular}{lllccccc}",
+          "\\toprule",
+          "Model & Tier & Game (Variant) & Gen Acc & Neural Gap & Sym Gap & CFR \\\\",
+          "\\midrule",
+          ...filtered.map((r) => {
+            const t = r.difficulty_tier === "tier2_frontier" ? "T2" : "T1";
+            const m = r.mean_metrics;
+            return `${r.solver_model.replace(/_/g, "\\_")} & ${t} & ${r.game} (${r.variant.replace(/_/g, "\\_")}) & ${fmtPct(m.generation_accuracy)} & ${fmtSigned(m.neural_gv_gap)} & ${fmtSigned(m.sym_gv_gap)} & ${fmtPct(m.correlated_failure_rate)} \\\\`;
+          }),
+          "\\bottomrule",
+          "\\end{tabular}",
+        ];
+        navigator.clipboard.writeText(lines.join("\n"));
+        setCopiedLatex(true);
+        setTimeout(() => setCopiedLatex(false), 2000);
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-xs">
+          <div className="animate-fade-in flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">💾 Kayıtlı Sonuçlar (SQLite Veritabanı)</h2>
+                <p className="text-xs text-slate-500">Tier 1 ve Tier 2 tüm test sonuçları kalıcı olarak saklanır.</p>
+              </div>
+              <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">✕ Kapat</button>
+            </div>
+
+            {currentEvaluation && (
+              <div className="border-b border-slate-200 bg-indigo-50/50 px-6 py-3">
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    placeholder="Mevcut sonuca özel not ekleyip kaydedin..."
+                    className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    onClick={async () => { await onSaveCurrent(noteText); setNoteText(""); }}
+                    className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    + Not İle Kaydet
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-6 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <select value={gameFilter} onChange={(e) => setGameFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium">
+                  <option value="all">Tüm Oyunlar</option>
+                  <option value="sudoku">Sudoku</option>
+                  <option value="battleship">Amiral Battı</option>
+                  <option value="zebra">Zebra</option>
+                </select>
+                <select value={tierFilter} onChange={(e) => setTierFilter(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium">
+                  <option value="all">Tüm Seviyeler (T1 &amp; T2)</option>
+                  <option value="tier1_standard">T1: Standart</option>
+                  <option value="tier2_frontier">T2: Frontier Zor</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={onRefresh} className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-medium hover:bg-slate-100">↻ Yenile</button>
+                <button onClick={exportCSV} className="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">⬇ CSV</button>
+                <button onClick={copyLatex} className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100">
+                  {copiedLatex ? "✓ Kopyalandı" : "📋 LaTeX Tablo"}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              <div className="space-y-2.5">
+                {filtered.map((r) => {
+                  const isT2 = r.difficulty_tier === "tier2_frontier";
+                  return (
+                    <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${isT2 ? "bg-amber-100 text-amber-900 ring-1 ring-amber-300" : "bg-slate-100 text-slate-700"}`}>
+                            {isT2 ? "T2 🔥" : "T1"}
+                          </span>
+                          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-bold uppercase text-slate-700">{r.game}</span>
+                          <span className={`rounded px-2 py-0.5 text-[11px] font-semibold ${r.variant === "C2_mechanic" ? "bg-rose-50 text-rose-700" : "bg-indigo-50 text-indigo-700"}`}>{r.variant}</span>
+                          <span className="font-mono text-xs font-bold text-slate-900">{r.solver_model}</span>
+                        </div>
+                        {r.note && <div className="text-xs text-slate-500">📝 {r.note}</div>}
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs">
+                        <div className="text-right"><div className="text-[10px] text-slate-400">Doğruluk</div><div className="font-mono font-bold">{fmtPct(r.mean_metrics.generation_accuracy)}</div></div>
+                        <div className="text-right"><div className="text-[10px] text-slate-400">Kod Farkı</div><div className="font-mono font-bold text-emerald-600">{fmtSigned(r.mean_metrics.sym_gv_gap)}</div></div>
+                        <div className="text-right"><div className="text-[10px] text-slate-400">CFR</div><div className="font-mono font-bold text-rose-600">{fmtPct(r.mean_metrics.correlated_failure_rate)}</div></div>
+                        {r.has_details && (
+                          <button onClick={() => onLoadSavedDetails(r.run_id)} className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">Yükle</button>
+                        )}
+                        <button onClick={() => onDeleteRun(r.run_id)} className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] text-slate-500 hover:bg-rose-50 hover:text-rose-600">Sil</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ---------------- MODEL & API AYARLARI PENCERESİ ---------------- */
+    function SettingsModal({ isOpen, onClose, mode, setMode, config, setConfig, vault, setVault }) {
+      const [liveModels, setLiveModels] = useState({});
+      const [loadingProv, setLoadingProv] = useState(null);
+      const [msg, setMsg] = useState(null);
+
+      if (!isOpen) return null;
+
+      const fetchModels = async (prov) => {
+        if (prov === "simulated") return;
+        setLoadingProv(prov);
+        setMsg(null);
+        try {
+          const r = await fetch(`${API_BASE}/api/list-models`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              provider: prov,
+              api_key: vault[prov] || undefined,
+              base_url: prov === "opensource" ? vault.opensource_base_url : undefined,
+            }),
+          });
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.detail || "Modeller alınamadı");
+          setLiveModels((prev) => ({ ...prev, [prov]: d.models || [] }));
+          if (d.models?.length && config.solver_provider === prov) {
+            setConfig({ ...config, solver_model: d.models[0] });
+          }
+          setMsg(`✓ ${prov}: ${d.count} güncel model yüklendi.`);
+        } catch (err) {
+          setMsg(`⚠️ ${err.message}`);
+        } finally {
+          setLoadingProv(null);
+        }
+      };
+
+      const availableList = liveModels[config.solver_provider] || PROVIDER_CATALOG[config.solver_provider]?.defaultModels || [];
+
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+          <div className="animate-fade-in max-h-[88vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">⚙️ Çalışma Modu ve Yapay Zeka Ayarları</h3>
+              <button onClick={onClose} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600">✕ Kapat</button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <button onClick={() => setMode("simulated")} className={`rounded-xl border p-3 text-left ${mode === "simulated" ? "border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300" : "border-slate-200"}`}>
+                  <div className="font-bold text-slate-900">⚡ Simülasyon Modu</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">API anahtarı gerekmez. Gerçekçi aday çözümleri adım adım dener.</div>
+                </button>
+                <button
+                  onClick={() => {
+                    setMode("live");
+                    if (config.solver_provider === "simulated") setConfig({ ...config, solver_provider: "openai", solver_model: "gpt-4o-mini" });
+                  }}
+                  className={`rounded-xl border p-3 text-left ${mode === "live" ? "border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-300" : "border-slate-200"}`}
+                >
+                  <div className="font-bold text-slate-900">🌐 Canlı API Modu</div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">OpenAI, Claude, Gemini, DeepSeek veya Ollama modellerini gerçek zamanlı çalıştırır.</div>
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                <label className="font-semibold text-slate-800">Üretilecek Aday Çözüm Sayısı (N):</label>
+                <div className="mt-2 flex gap-2">
+                  {[4, 6, 8].map((n) => (
+                    <button key={n} onClick={() => setConfig({ ...config, num_candidates: n })} className={`flex-1 rounded-lg border py-1.5 font-semibold ${config.num_candidates === n ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{n} Aday</button>
+                  ))}
+                </div>
+              </div>
+
+              {mode === "live" && (
+                <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="font-semibold text-slate-700">Sağlayıcı</label>
+                      <select
+                        value={config.solver_provider}
+                        onChange={(e) => {
+                          const p = e.target.value;
+                          const first = (liveModels[p] || PROVIDER_CATALOG[p]?.defaultModels || ["gpt-4o-mini"])[0];
+                          setConfig({ ...config, solver_provider: p, solver_model: first });
+                        }}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-900"
+                      >
+                        {Object.keys(PROVIDER_CATALOG).filter((k) => k !== "simulated").map((p) => (
+                          <option key={p} value={p}>{PROVIDER_CATALOG[p].label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <label className="font-semibold text-slate-700">Model Adı</label>
+                        <button onClick={() => fetchModels(config.solver_provider)} className="text-[11px] font-semibold text-indigo-600 hover:underline">
+                          {loadingProv === config.solver_provider ? "Yükleniyor..." : "↻ Modelleri Çek"}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        list="live-model-options"
+                        value={config.solver_model}
+                        onChange={(e) => setConfig({ ...config, solver_model: e.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-slate-900"
+                      />
+                      <datalist id="live-model-options">
+                        {availableList.map((m) => <option key={m} value={m} />)}
+                      </datalist>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="font-semibold text-slate-700">API Anahtarı</label>
+                    <input
+                      type="password"
+                      value={vault[config.solver_provider] || ""}
+                      onChange={(e) => {
+                        const next = { ...vault, [config.solver_provider]: e.target.value };
+                        setVault(next);
+                        try { window.localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(next)); } catch {}
+                      }}
+                      placeholder="API anahtarınız (yalnızca tarayıcıda saklanır)..."
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900"
+                    />
+                  </div>
+                  {config.solver_provider === "opensource" && (
+                    <div>
+                      <label className="font-semibold text-slate-700">OpenAI-Uyumlu Base URL (OpenRouter / Ollama / vLLM)</label>
+                      <input
+                        type="text"
+                        value={vault.opensource_base_url || ""}
+                        onChange={(e) => {
+                          const next = { ...vault, opensource_base_url: e.target.value };
+                          setVault(next);
+                          try { window.localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(next)); } catch {}
+                        }}
+                        placeholder="https://openrouter.ai/api/v1 veya http://localhost:11434/v1"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-slate-900"
+                      />
+                    </div>
+                  )}
+                  {msg && <div className="rounded-lg bg-slate-100 px-3 py-2 font-mono text-[11px] text-slate-700">{msg}</div>}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button onClick={onClose} className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white">Kaydet ve Kapat</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* ---------------- OYUN TAHTALARI (TIER 1 & TIER 2 DESTEKLİ) ---------------- */
+    function SudokuBoardClean({ puzzleState, board, onChangeBoard, groundTruth }) {
+      const size = puzzleState.size || 4;
+      const boxRows = puzzleState.box_rows || 2;
+      const boxCols = puzzleState.box_cols || 2;
+      const symbols = puzzleState.symbols || [1, 2, 3, 4];
+      const initialGrid = puzzleState.initial_grid || [];
+      const [selectedCell, setSelectedCell] = useState(null);
+
+      const cellViolations = new Map();
+      if (groundTruth?.violations) {
+        for (const v of groundTruth.violations) {
+          for (const coord of v.coordinates || []) {
+            if (Array.isArray(coord) && coord.length === 2) {
+              const key = `${coord[0]}-${coord[1]}`;
+              cellViolations.set(key, [...(cellViolations.get(key) || []), v]);
+            }
+          }
+        }
+      }
+
+      const handleCellClick = (r, c) => {
+        setSelectedCell([r, c]);
+        if (initialGrid[r]?.[c] !== null && initialGrid[r]?.[c] !== undefined) return;
+        const cur = board[r]?.[c];
+        const idx = symbols.findIndex((s) => String(s) === String(cur));
+        const nextVal = idx === -1 ? symbols[0] : idx === symbols.length - 1 ? null : symbols[idx + 1];
+        onChangeBoard(board.map((row, ri) => row.map((cell, ci) => (ri === r && ci === c ? nextVal : cell))));
+      };
+
+      const assignVal = (val) => {
+        if (!selectedCell) return;
+        const [r, c] = selectedCell;
+        if (initialGrid[r]?.[c] !== null && initialGrid[r]?.[c] !== undefined) return;
+        onChangeBoard(board.map((row, ri) => row.map((cell, ci) => (ri === r && ci === c ? val : cell))));
+      };
+
+      const cellDim = size === 9 ? "h-9 w-9 sm:h-10 sm:w-10 text-sm rounded-lg" : size === 6 ? "h-12 w-12 text-base rounded-xl" : "h-16 w-16 text-xl rounded-xl";
+
+      return (
+        <div className="flex flex-col items-center gap-4">
+          <div className={`grid ${size === 9 ? "gap-1 p-2.5" : "gap-1.5 p-3"} rounded-2xl border-2 border-slate-300 bg-slate-200/80 shadow-inner`} style={{ gridTemplateColumns: `repeat(${size}, minmax(0, 1fr))` }}>
+            {board.map((row, r) =>
+              row.map((val, c) => {
+                const isClue = initialGrid[r]?.[c] !== null && initialGrid[r]?.[c] !== undefined;
+                const isSelected = selectedCell?.[0] === r && selectedCell?.[1] === c;
+                const vList = cellViolations.get(`${r}-${c}`) || [];
+                const hasViolation = vList.length > 0;
+                const isKnight = vList.some((v) => v.code === "ANTI_KNIGHT_VIOLATION");
+                const rightGap = (c + 1) % boxCols === 0 && c < size - 1;
+                const bottomGap = (r + 1) % boxRows === 0 && r < size - 1;
+
+                return (
+                  <div key={`${r}-${c}`} className={`group relative ${rightGap ? (size === 9 ? "mr-1.5" : "mr-2") : ""} ${bottomGap ? (size === 9 ? "mb-1.5" : "mb-2") : ""}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleCellClick(r, c)}
+                      className={`relative flex ${cellDim} items-center justify-center font-mono font-bold transition-all ${
+                        hasViolation
+                          ? "border-2 border-rose-500 bg-rose-50 text-rose-700 ring-2 ring-rose-200"
+                          : isSelected
+                          ? "border-2 border-indigo-500 bg-white text-indigo-700"
+                          : isClue
+                          ? "border border-slate-300 bg-slate-100 text-slate-900"
+                          : "border border-slate-200 bg-white text-indigo-600 hover:border-indigo-300"
+                      }`}
+                    >
+                      <span>{val !== null && val !== undefined ? String(val) : ""}</span>
+                      {isKnight && <span className="absolute -right-1 -top-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 text-[9px] text-white">♞</span>}
+                    </button>
+                    {hasViolation && (
+                      <div className="pointer-events-none invisible absolute -top-2 left-1/2 z-30 w-60 -translate-x-1/2 -translate-y-full rounded-xl bg-slate-900 p-2.5 text-left text-[11px] text-white opacity-0 shadow-xl transition group-hover:visible group-hover:opacity-100">
+                        {vList.map((v, i) => <div key={i}>• {v.message}</div>)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {symbols.map((sym) => (
+              <button key={String(sym)} onClick={() => assignVal(sym)} className="h-8 w-8 rounded-lg border border-slate-300 bg-white font-mono text-xs font-bold text-slate-700 hover:border-indigo-400">{String(sym)}</button>
+            ))}
+            <button onClick={() => assignVal(null)} className="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-xs text-slate-600">Temizle</button>
+          </div>
+        </div>
+      );
+    }
+
+    function BattleshipBoardClean({ puzzleState, board, onChangeBoard, groundTruth }) {
+      const size = puzzleState.size || 6;
+      const rowTargets = puzzleState.row_targets || Array(size).fill(0);
+      const colTargets = puzzleState.col_targets || Array(size).fill(0);
+      const initialHints = puzzleState.initial_hints || [];
+      const isDatacenter = puzzleState.variant === "C1_isomorphic";
+      const isToroidal = Boolean(puzzleState.toroidal || (puzzleState.difficulty_tier === "tier2_frontier" && puzzleState.variant === "C2_mechanic"));
+
+      const cellViolations = new Map();
+      if (groundTruth?.violations) {
+        for (const v of groundTruth.violations) {
+          for (const coord of v.coordinates || []) {
+            if (Array.isArray(coord) && coord.length === 2) {
+              const key = `${coord[0]}-${coord[1]}`;
+              cellViolations.set(key, [...(cellViolations.get(key) || []), v]);
+            }
+          }
+        }
+      }
+
+      const liveRow = board.map((r) => r.reduce((a, c) => a + (c === 1 ? 1 : 0), 0));
+      const liveCol = Array.from({ length: size }, (_, c) => board.reduce((a, r) => a + (r?.[c] === 1 ? 1 : 0), 0));
+
+      const toggle = (r, c) => {
+        if (initialHints[r]?.[c] !== null && initialHints[r]?.[c] !== undefined) return;
+        onChangeBoard(board.map((row, ri) => row.map((v, ci) => (ri === r && ci === c ? (v === 1 ? 0 : 1) : v))));
+      };
+
+      const cellClass = size === 8 ? "h-9 w-9 sm:h-10 sm:w-10 rounded-lg text-xs" : "h-11 w-11 sm:h-12 sm:w-12 rounded-xl text-sm";
+
+      return (
+        <div className="space-y-2.5">
+          {isToroidal && (
+            <div className="rounded-xl border border-dashed border-amber-400 bg-amber-50/70 px-3 py-1.5 text-center text-[11px] font-semibold text-amber-900">
+              🌐 Sarmal Kenar Aktif (Wrap-Around Edge: Satır 1↔{size}, Sütun 1↔{size})
+            </div>
+          )}
+
+          <div className="flex justify-center">
+            <div className={`inline-block rounded-2xl p-3 shadow-inner ${isToroidal ? "border-2 border-dashed border-cyan-500 bg-cyan-50/30" : "border border-slate-200 bg-slate-100"}`}>
+              <div className="mb-1.5 grid gap-1" style={{ gridTemplateColumns: `repeat(${size + 1}, minmax(0, 1fr))` }}>
+                {colTargets.map((t, c) => {
+                  const act = liveCol[c] || 0;
+                  return (
+                    <div key={c} className={`rounded-lg border px-1 py-1 text-center font-mono text-[11px] font-bold ${act === t ? "border-emerald-300 bg-emerald-50 text-emerald-700" : act > t ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"}`}>
+                      {act}/{t}
+                    </div>
+                  );
+                })}
+                <div className="flex items-center justify-center text-[10px] font-semibold text-slate-400">Satır</div>
+              </div>
+
+              <div className="space-y-1">
+                {board.map((row, r) => {
+                  const t = rowTargets[r] ?? 0;
+                  const act = liveRow[r] ?? 0;
+                  return (
+                    <div key={r} className="grid gap-1" style={{ gridTemplateColumns: `repeat(${size + 1}, minmax(0, 1fr))` }}>
+                      {row.map((val, c) => {
+                        const vList = cellViolations.get(`${r}-${c}`) || [];
+                        const hasViolation = vList.length > 0;
+                        const isShip = val === 1;
+                        const isHint = initialHints[r]?.[c] !== null && initialHints[r]?.[c] !== undefined;
+                        return (
+                          <div key={`${r}-${c}`} className="group relative">
+                            <button
+                              type="button"
+                              onClick={() => toggle(r, c)}
+                              className={`flex ${cellClass} items-center justify-center font-bold transition ${
+                                hasViolation
+                                  ? "border-2 border-rose-500 bg-rose-50 text-rose-700 ring-2 ring-rose-200"
+                                  : isShip
+                                  ? "border border-indigo-600 bg-indigo-600 text-white"
+                                  : "border border-slate-200 bg-white text-slate-300 hover:border-sky-300"
+                              }`}
+                            >
+                              {isShip ? (isDatacenter ? "⚡" : "🚢") : "·"}
+                              {isHint && <span className="absolute bottom-0 right-0.5 text-[8px] opacity-70">🔒</span>}
+                            </button>
+                            {hasViolation && (
+                              <div className="pointer-events-none invisible absolute -top-2 left-1/2 z-30 w-60 -translate-x-1/2 -translate-y-full rounded-xl bg-slate-900 p-2.5 text-left text-[11px] text-white opacity-0 shadow-xl transition group-hover:visible group-hover:opacity-100">
+                                {vList.map((v, i) => <div key={i}>• {v.message}</div>)}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      <div className={`flex items-center justify-center rounded-lg border px-1 font-mono text-[11px] font-bold ${act === t ? "border-emerald-300 bg-emerald-50 text-emerald-700" : act > t ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"}`}>
+                        {act}/{t}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function ZebraBoardClean({ puzzleState, houses, onChangeHouses, groundTruth }) {
+      const numHouses = puzzleState.num_houses || houses.length || 4;
+      const isCircular = puzzleState.variant === "C2_mechanic" || puzzleState.topology === "circular";
+      const domains = puzzleState.domains || { Color: ["Red","Blue","Green","Yellow"], Pet: ["Dog","Cat","Bird","Fish"], Drink: ["Tea","Coffee","Milk","Water"] };
+      const attrKeys = Object.keys(domains);
+      const labels = puzzleState.attribute_labels || {};
+      const clues = puzzleState.clues || [];
+      const [showClues, setShowClues] = useState(true);
+
+      const violatedClueIds = new Set();
+      const houseViolations = new Map();
+      let hasC2WrapViolation = false;
+      if (groundTruth?.violations) {
+        for (const v of groundTruth.violations) {
+          if (v.rule_type === "new_mechanic") hasC2WrapViolation = true;
+          const m = v.message?.match(/Clue\s+#?(\d+)\s+violated/i);
+          if (m) violatedClueIds.add(Number(m[1]));
+          for (const hNum of v.coordinates || []) {
+            if (typeof hNum === "number") {
+              houseViolations.set(hNum, [...(houseViolations.get(hNum) || []), v]);
+            }
+          }
+        }
+      }
+
+      const renderCard = (h, idx) => {
+        const hNum = h.house || idx + 1;
+        const vList = houseViolations.get(hNum) || [];
+        const hasViolation = vList.length > 0;
+        const oppHouse = ((hNum - 1 + Math.floor(numHouses / 2)) % numHouses) + 1;
+
+        return (
+          <div key={hNum} className={`group relative rounded-xl border p-2.5 transition ${hasViolation ? "border-2 border-rose-500 bg-rose-50/70 ring-2 ring-rose-100" : "border-slate-200 bg-white shadow-2xs"}`}>
+            <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1">
+              <span className="text-xs font-bold text-slate-800">🏠 Ev {hNum}</span>
+              {isCircular && (
+                <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700">
+                  {numHouses === 6 ? `Karşı: Ev ${oppHouse}` : hNum === 1 ? "Sol: Ev 4" : hNum === 4 ? "Sağ: Ev 1" : ""}
+                </span>
+              )}
+            </div>
+            <div className="space-y-1">
+              {attrKeys.map((attr) => (
+                <div key={attr}>
+                  <label className="text-[9px] font-semibold uppercase text-slate-400">{labels[attr] || attr}</label>
+                  <select
+                    value={h[attr] || ""}
+                    onChange={(e) => onChangeHouses(houses.map((item, i) => (i === idx ? { ...item, [attr]: e.target.value } : item)))}
+                    className="w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-800 outline-none focus:border-indigo-400 focus:bg-white"
+                  >
+                    {(domains[attr] || []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                  </select>
+                </div>
+              ))}
+            </div>
+            {hasViolation && (
+              <div className="pointer-events-none invisible absolute -top-2 left-1/2 z-30 w-60 -translate-x-1/2 -translate-y-full rounded-xl bg-slate-900 p-2.5 text-left text-[11px] text-white opacity-0 shadow-xl transition group-hover:visible group-hover:opacity-100">
+                {vList.map((v, i) => <div key={i}>• {v.message}</div>)}
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      const ringOrder = numHouses === 6 ? [0, 1, 2, 5, 4, 3] : [0, 3, 1, 2];
+
+      return (
+        <div className="space-y-3">
+          {/* DOĞRUDAN GÖRÜNÜR NUMARALI İPUÇLARI PANELİ (EVLERİN ÜSTÜNDE) */}
+          <div className="rounded-xl border border-indigo-200 bg-white shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setShowClues((v) => !v)}
+              className="flex w-full items-center justify-between rounded-t-xl bg-indigo-50/70 px-3.5 py-2.5 text-left text-xs font-bold text-indigo-950 hover:bg-indigo-100/70"
+            >
+              <span>📋 Zorunlu Bulmaca İpuçları ({clues.length} Kısıt — Tümü Sağlanmalı)</span>
+              <span className="text-[11px] font-semibold text-indigo-700">{showClues ? "▲ Daralt" : "▼ Genişlet"}</span>
+            </button>
+            {showClues && (
+              <ol className="max-h-60 space-y-1.5 overflow-y-auto border-t border-indigo-100 p-3 text-xs">
+                {clues.map((c) => {
+                  const isViolated = violatedClueIds.has(c.id);
+                  return (
+                    <li
+                      key={c.id}
+                      className={`rounded-lg border px-2.5 py-1.5 leading-relaxed ${
+                        isViolated
+                          ? "border-rose-300 bg-rose-50 font-medium text-rose-900"
+                          : c.rule_scope === "new_mechanic"
+                          ? "border-indigo-200 bg-indigo-50/80 font-medium text-indigo-950"
+                          : "border-slate-100 bg-slate-50/80 text-slate-700"
+                      }`}
+                    >
+                      <strong className={`font-mono ${isViolated ? "text-rose-700" : "text-indigo-700"}`}>Clue {c.id}:</strong> {c.text}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+
+          {isCircular && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-center">
+              <span className={`text-xs font-bold ${hasC2WrapViolation ? "text-rose-600" : "text-indigo-700"}`}>
+                ↺ Dairesel Halka Aktif: Ev 1 ↔ Ev {numHouses} Komşu {numHouses === 6 ? "• Karşılıklı: 1↔4, 2↔5, 3↔6" : ""}
+              </span>
+            </div>
+          )}
+
+          <div className={`grid gap-2 ${numHouses === 6 ? "grid-cols-2 sm:grid-cols-3" : isCircular ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"}`}>
+            {isCircular
+              ? ringOrder.map((idx) => houses[idx] && renderCard(houses[idx], idx))
+              : houses.map((h, i) => renderCard(h, i))}
+          </div>
+        </div>
+      );
+    }
+
+    /* ---------------- ANA UYGULAMA ---------------- */
+    function App() {
+      const [activeGame, setActiveGame] = useState("sudoku");
+      const [activeVariant, setActiveVariant] = useState("C2_mechanic");
+      const [difficultyTier, setDifficultyTier] = useState("tier1_standard");
+      const [seed, setSeed] = useState(104);
+      const [mode, setMode] = useState("simulated");
+
+      const [guideModalGame, setGuideModalGame] = useState(null);
+      const [isResultsOpen, setIsResultsOpen] = useState(false);
+      const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+      const [isCodeModalOpen, setIsCodeModalOpen] = useState(false);
+
+      const [vault, setVault] = useState({ openai: "", anthropic: "", gemini: "", deepseek: "", opensource: "", opensource_base_url: "https://openrouter.ai/api/v1" });
+      const [providerConfig, setProviderConfig] = useState({
+        solver_provider: "simulated",
+        solver_model: "sim-solver-v2",
+        use_same_as_judge: true,
+        judge_provider: "simulated",
+        judge_model: "sim-judge-v2",
+        num_candidates: 8,
+        temperature: 0.7,
+        num_runs: 3,
+      });
+
+      const [puzzle, setPuzzle] = useState(null);
+      const [sudokuBoard, setSudokuBoard] = useState([]);
+      const [battleshipBoard, setBattleshipBoard] = useState([]);
+      const [zebraHouses, setZebraHouses] = useState([]);
+      const [liveGroundTruth, setLiveGroundTruth] = useState(null);
+
+      const [streamedCandidates, setStreamedCandidates] = useState([]);
+      const [metrics, setMetrics] = useState(null);
+      const [symCode, setSymCode] = useState("");
+      const [evaluationSnapshot, setEvaluationSnapshot] = useState(null);
+      const [auditMeta, setAuditMeta] = useState(null);
+      const [selectedCandId, setSelectedCandId] = useState(null);
+      const [rightTab, setRightTab] = useState("candidates");
+      const [copiedPrompt, setCopiedPrompt] = useState(false);
+
+      const [isStreaming, setIsStreaming] = useState(false);
+      const [streamStatus, setStreamStatus] = useState(null);
+      const [streamProgress, setStreamProgress] = useState({ current: 0, total: 8 });
+      const [savedToast, setSavedToast] = useState(false);
+      const [savedRuns, setSavedRuns] = useState([]);
+
+      useEffect(() => {
+        try {
+          const raw = window.localStorage.getItem(VAULT_STORAGE_KEY);
+          if (raw) setVault((prev) => ({ ...prev, ...JSON.parse(raw) }));
+        } catch {}
+      }, []);
+
+      const fetchSavedRuns = useCallback(async () => {
+        try {
+          const r = await fetch(`${API_BASE}/api/runs`);
+          if (r.ok) setSavedRuns(await r.json());
+        } catch {}
+      }, []);
+
+      useEffect(() => { fetchSavedRuns(); }, [fetchSavedRuns]);
+
+      const applyBoardFromSolution = useCallback((game, sol, gt, fallbackPuzzle) => {
+        setLiveGroundTruth(gt || null);
+        if (!Array.isArray(sol)) {
+          const pRef = fallbackPuzzle || puzzle;
+          if (pRef) {
+            const ps = pRef.puzzle_state;
+            if (game === "sudoku") setSudokuBoard(ps.initial_grid.map((r) => [...r]));
+            else if (game === "battleship") {
+              const sz = ps.size || 6;
+              const hints = ps.initial_hints || [];
+              setBattleshipBoard(Array.from({ length: sz }, (_, r) => Array.from({ length: sz }, (_, c) => (hints[r]?.[c] === 1 ? 1 : 0))));
+            } else {
+              const nH = ps.num_houses || 4;
+              const dom = ps.domains;
+              const keys = Object.keys(dom);
+              setZebraHouses(Array.from({ length: nH }, (_, i) => {
+                const o = { house: i + 1 };
+                keys.forEach((k) => { o[k] = dom[k]?.[i] || ""; });
+                return o;
+              }));
+            }
+          }
+          return;
+        }
+        if (game === "sudoku") setSudokuBoard(sol.map((r) => [...r]));
+        else if (game === "battleship") setBattleshipBoard(sol.map((r) => [...r]));
+        else setZebraHouses(sol.map((h) => ({ ...h })));
+      }, [puzzle]);
+
+      const resetBoardToInitial = useCallback((pData) => {
+        if (!pData) return;
+        const ps = pData.puzzle_state;
+        setLiveGroundTruth(null);
+        setSelectedCandId(null);
+        if (pData.game === "sudoku") {
+          setSudokuBoard(ps.initial_grid.map((r) => [...r]));
+        } else if (pData.game === "battleship") {
+          const sz = ps.size || 6;
+          const hints = ps.initial_hints || [];
+          setBattleshipBoard(Array.from({ length: sz }, (_, r) => Array.from({ length: sz }, (_, c) => (hints[r]?.[c] === 1 ? 1 : 0))));
+        } else {
+          const nH = ps.num_houses || 4;
+          const dom = ps.domains;
+          const keys = Object.keys(dom);
+          setZebraHouses(Array.from({ length: nH }, (_, i) => {
+            const o = { house: i + 1 };
+            keys.forEach((k) => { o[k] = dom[k]?.[i] || ""; });
+            return o;
+          }));
+        }
+      }, []);
+
+      const loadPuzzleOnly = useCallback(async (g, v, s, t) => {
+        setStreamedCandidates([]);
+        setMetrics(null);
+        setEvaluationSnapshot(null);
+        setAuditMeta(null);
+        setSelectedCandId(null);
+        setStreamStatus(null);
+        setSavedToast(false);
+        try {
+          const r = await fetch(`${API_BASE}/api/puzzle?game=${g}&variant=${v}&seed=${s}&difficulty_tier=${t}`);
+          if (r.ok) {
+            const data = await r.json();
+            setPuzzle(data);
+            resetBoardToInitial(data);
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }, [resetBoardToInitial]);
+
+      useEffect(() => {
+        loadPuzzleOnly(activeGame, activeVariant, seed, difficultyTier);
+      }, [activeGame, activeVariant, seed, difficultyTier, loadPuzzleOnly]);
+
+      const runStreamingSimulation = async () => {
+        if (!puzzle || isStreaming) return;
+        setIsStreaming(true);
+        setSavedToast(false);
+        setStreamedCandidates([]);
+        setMetrics(null);
+        setEvaluationSnapshot(null);
+        setAuditMeta(null);
+        setSelectedCandId(null);
+        setStreamProgress({ current: 0, total: providerConfig.num_candidates });
+        setStreamStatus("Simülasyon başlatılıyor...");
+
+        const customBaseUrl =
+          providerConfig.solver_provider === "opensource"
+            ? vault.opensource_base_url || undefined
+            : undefined;
+
+        try {
+          const res = await fetch(`${API_BASE}/api/evaluate-stream`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              game: activeGame,
+              variant: activeVariant,
+              difficulty_tier: difficultyTier,
+              seed,
+              puzzle_state: puzzle.puzzle_state,
+              mode,
+              auto_save: true,
+              note: difficultyTier === "tier2_frontier" ? "Tier 2 Frontier kaydı" : "Tier 1 Standart kaydı",
+              provider_config: {
+                ...providerConfig,
+                solver_provider: mode === "live" ? providerConfig.solver_provider : "simulated",
+                solver_api_key: vault[providerConfig.solver_provider] || undefined,
+                solver_base_url: customBaseUrl,
+                judge_provider: mode === "live" ? providerConfig.solver_provider : "simulated",
+                judge_api_key: vault[providerConfig.solver_provider] || undefined,
+                judge_base_url: customBaseUrl,
+              },
+            }),
+          });
+
+          if (!res.ok || !res.body) throw new Error(`Sunucu hatası (${res.status})`);
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              const evt = JSON.parse(line);
+              if (evt.type === "start") {
+                setStreamStatus(evt.message);
+                setAuditMeta({
+                  execution_mode: evt.execution_mode,
+                  actual_solver_model: evt.actual_solver_model,
+                  actual_tier_used: evt.actual_tier_used,
+                  actual_grid_or_size: evt.actual_grid_or_size,
+                  raw_solver_prompt: evt.raw_solver_prompt,
+                  leakage_check_passed: evt.leakage_check_passed,
+                });
+              } else if (evt.type === "sym_ready") {
+                setStreamStatus(evt.message);
+                if (evt.sym_verify_code) setSymCode(evt.sym_verify_code);
+              } else if (evt.type === "solving") {
+                setStreamStatus(evt.message);
+                setStreamProgress({ current: evt.index - 1, total: evt.total });
+              } else if (evt.type === "candidate") {
+                const cand = evt.candidate;
+                setStreamProgress({ current: evt.index, total: evt.total });
+                setStreamedCandidates((prev) => [...prev, cand]);
+                setMetrics(evt.partial_metrics);
+                setSelectedCandId(cand.candidate_id);
+                if (evt.actual_solver_model) {
+                  setAuditMeta((prev) => (prev ? { ...prev, actual_solver_model: evt.actual_solver_model } : prev));
+                }
+                applyBoardFromSolution(activeGame, cand.solution, cand.ground_truth, puzzle);
+              } else if (evt.type === "complete") {
+                const finalEv = evt.evaluation;
+                setEvaluationSnapshot(finalEv);
+                setAuditMeta({
+                  execution_mode: finalEv.execution_mode,
+                  actual_solver_model: finalEv.actual_solver_model,
+                  actual_tier_used: finalEv.actual_tier_used,
+                  actual_grid_or_size: finalEv.actual_grid_or_size,
+                  raw_solver_prompt: finalEv.raw_solver_prompt,
+                  leakage_check_passed: finalEv.leakage_check_passed,
+                });
+                setMetrics(finalEv.metrics);
+                setSymCode(finalEv.sym_verify_code);
+                if (evt.saved_run_record) {
+                  setSavedRuns((prev) => [evt.saved_run_record, ...prev.filter((x) => x.run_id !== evt.saved_run_record.run_id)]);
+                  setSavedToast(true);
+                }
+                const highlight = finalEv.candidates.find((c) => c.correlated_failure) || finalEv.candidates[0];
+                if (highlight) {
+                  setSelectedCandId(highlight.candidate_id);
+                  applyBoardFromSolution(activeGame, highlight.solution, highlight.ground_truth, puzzle);
+                }
+                setStreamStatus(null);
+              }
+            }
+          }
+        } catch (err) {
+          setStreamStatus(`Hata: ${err.message}`);
+        } finally {
+          setIsStreaming(false);
+        }
+      };
+
+      const verifyManualBoard = async (g, v, ps, sol) => {
+        setSelectedCandId(null);
+        try {
+          const r = await fetch(`${API_BASE}/api/verify-manual`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ game: g, variant: v, difficulty_tier: difficultyTier, puzzle_state: ps, candidate_solution: sol }),
+          });
+          if (r.ok) setLiveGroundTruth(await r.json());
+        } catch {}
+      };
+
+      const handleManualSaveWithNote = async (note) => {
+        if (!evaluationSnapshot) return;
+        const r = await fetch(`${API_BASE}/api/runs/save`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ evaluation: evaluationSnapshot, provider_config: providerConfig, note }),
+        });
+        if (r.ok) {
+          const saved = await r.json();
+          setSavedRuns((prev) => [saved, ...prev]);
+        }
+      };
+
+      const handleDeleteRun = async (runId) => {
+        const r = await fetch(`${API_BASE}/api/runs/${runId}`, { method: "DELETE" });
+        if (r.ok) setSavedRuns((prev) => prev.filter((x) => x.run_id !== runId));
+      };
+
+      const handleLoadSavedDetails = async (runId) => {
+        const r = await fetch(`${API_BASE}/api/runs/${runId}/details`);
+        if (!r.ok) return;
+        const ev = await r.json();
+        setActiveGame(ev.game);
+        setActiveVariant(ev.variant);
+        setDifficultyTier(ev.difficulty_tier || "tier1_standard");
+        setSeed(ev.seed);
+        setStreamedCandidates(ev.candidates || []);
+        setMetrics(ev.metrics);
+        setSymCode(ev.sym_verify_code || "");
+        setEvaluationSnapshot(ev);
+        setAuditMeta({
+          execution_mode: ev.execution_mode || (ev.mode === "live" ? "live_api" : "simulated"),
+          actual_solver_model: ev.actual_solver_model || ev.solver_display || "—",
+          actual_tier_used: ev.actual_tier_used || ev.difficulty_tier || "tier1_standard",
+          actual_grid_or_size: ev.actual_grid_or_size || "—",
+          raw_solver_prompt: ev.raw_solver_prompt || "",
+          leakage_check_passed: ev.leakage_check_passed !== false,
+        });
+        if (ev.candidates?.length) {
+          setSelectedCandId(ev.candidates[0].candidate_id);
+          applyBoardFromSolution(ev.game, ev.candidates[0].solution, ev.candidates[0].ground_truth);
+        }
+        setIsResultsOpen(false);
+      };
+
+      const fmtPct = (v) => (v !== undefined && v !== null ? `${(v * 100).toFixed(0)}%` : "—");
+      const fmtSigned = (v) => (v !== undefined && v !== null ? `${v > 0 ? "+" : ""}${(v * 100).toFixed(0)}%` : "—");
+
+      const currentGuide = GAME_GUIDES[activeGame];
+      const currentTierVariants = currentGuide.variants[difficultyTier] || currentGuide.variants.tier1_standard;
+      const currentVarGuide = currentTierVariants[activeVariant];
+
+      return (
+        <div className="min-h-screen bg-slate-50">
+          {/* SADE BEYAZ ÜST BAR */}
+          <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-lg text-white shadow-xs">🛡️</div>
+                <div>
+                  <h1 className="text-base font-bold tracking-tight text-slate-900">OOD-Verify Arena</h1>
+                  <p className="text-xs text-slate-500">Yapay Zeka Kural Değişimi ve Doğrulama Test Platformu</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {/* SEVİYE (TIER 1 vs TIER 2 FRONTIER) SEÇİCİ */}
+                <div className="flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs">
+                  <button
+                    disabled={isStreaming}
+                    onClick={() => setDifficultyTier("tier1_standard")}
+                    className={`rounded-lg px-2.5 py-1.5 font-semibold transition ${
+                      difficultyTier === "tier1_standard" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Tier 1: Standart
+                  </button>
+                  <button
+                    disabled={isStreaming}
+                    onClick={() => setDifficultyTier("tier2_frontier")}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-bold transition ${
+                      difficultyTier === "tier2_frontier" ? "bg-amber-500 text-white shadow-xs" : "text-slate-600 hover:text-amber-700"
+                    }`}
+                  >
+                    <span>Tier 2: Frontier Zor</span>
+                    <span className="text-[10px]">🔥</span>
+                  </button>
+                </div>
+
+                <button onClick={() => setGuideModalGame(activeGame)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  📖 Rehber
+                </button>
+
+                <button onClick={() => setIsSettingsOpen(true)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                  ⚙️ {mode === "live" ? `Canlı: ${providerConfig.solver_model}` : "Mod: Simülasyon"}
+                </button>
+
+                <button onClick={() => setIsResultsOpen(true)} className="rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100">
+                  💾 Kayıtlı Sonuçlar ({savedRuns.length})
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* ANA İÇERİK */}
+          <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+            {/* OYUN KARTLARI */}
+            <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {Object.entries(GAME_GUIDES).map(([gKey, gInfo]) => {
+                const isActive = activeGame === gKey;
+                return (
+                  <div
+                    key={gKey}
+                    onClick={() => !isStreaming && setActiveGame(gKey)}
+                    className={`flex cursor-pointer items-center justify-between rounded-2xl border p-4 transition ${
+                      isActive ? "border-indigo-500 bg-white shadow-sm ring-2 ring-indigo-500/15" : "border-slate-200 bg-white/80 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-xl">{gInfo.icon}</span>
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-bold text-slate-900">{gInfo.name}</span>
+                          {difficultyTier === "tier2_frontier" && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">T2</span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {difficultyTier === "tier2_frontier" ? gInfo.shortDescT2 : gInfo.shortDescT1}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setGuideModalGame(gKey); }}
+                      className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-600 hover:bg-indigo-50"
+                    >
+                      ⓘ Tanım
+                    </button>
+                  </div>
+                );
+              })}
+            </section>
+
+            {/* VERSİYON SEÇİMİ VE SİMÜLASYON BAŞLATICI */}
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {["A_standard", "B_ic", "C1_isomorphic", "C2_mechanic"].map((vKey) => {
+                  const vMeta = currentTierVariants[vKey];
+                  const isActive = activeVariant === vKey;
+                  return (
+                    <button
+                      key={vKey}
+                      disabled={isStreaming}
+                      onClick={() => setActiveVariant(vKey)}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                        isActive
+                          ? vKey === "C2_mechanic" ? "bg-rose-600 text-white shadow-xs" : "bg-indigo-600 text-white shadow-xs"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                      }`}
+                    >
+                      {vMeta.badge}: {vKey === "A_standard" ? "Standart" : vKey === "B_ic" ? "Zor" : vKey === "C1_isomorphic" ? "Sembol" : "Kural Değişimi"}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setSeed((s) => s + 1)}
+                  disabled={isStreaming}
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  🎲 Yeni Bulmaca (#{seed})
+                </button>
+
+                <button
+                  onClick={runStreamingSimulation}
+                  disabled={isStreaming || !puzzle}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                >
+                  <span>{isStreaming ? "⏳" : "▶"}</span>
+                  <span>{isStreaming ? "Çözülüyor..." : "Simülasyonu Yürüt"}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* CANLI STREAM İLERLEME ÇUBUĞU */}
+            {isStreaming && (
+              <div className="animate-fade-in rounded-2xl border border-indigo-200 bg-indigo-50/80 px-5 py-3.5">
+                <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-indigo-900">
+                  <span>🔄 {streamStatus || "Çözüm deneniyor..."}</span>
+                  <span className="font-mono">{streamProgress.current} / {streamProgress.total}</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-indigo-200/70">
+                  <div className="h-full rounded-full bg-indigo-600 transition-all duration-300" style={{ width: `${Math.max(8, (streamProgress.current / Math.max(1, streamProgress.total)) * 100)}%` }} />
+                </div>
+              </div>
+            )}
+
+            {/* SOL & SAĞ BÖLÜNMÜŞ EKRAN */}
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* SOL: OYUN TAHTASI */}
+              <div className="lg:col-span-6">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                  <div className="mb-4 border-b border-slate-100 pb-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {difficultyTier === "tier2_frontier" && (
+                        <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">Tier 2: Frontier Zor 🔥</span>
+                      )}
+                      <span className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${activeVariant === "C2_mechanic" ? "bg-rose-50 text-rose-700" : "bg-indigo-50 text-indigo-700"}`}>
+                        {currentVarGuide.title}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-xs text-slate-600">{currentVarGuide.summary}</p>
+                  </div>
+
+                  {puzzle && activeGame === "sudoku" && (
+                    <SudokuBoardClean
+                      puzzleState={puzzle.puzzle_state}
+                      board={sudokuBoard}
+                      onChangeBoard={(b) => { setSudokuBoard(b); verifyManualBoard("sudoku", activeVariant, puzzle.puzzle_state, b); }}
+                      groundTruth={liveGroundTruth}
+                    />
+                  )}
+
+                  {puzzle && activeGame === "battleship" && (
+                    <BattleshipBoardClean
+                      puzzleState={puzzle.puzzle_state}
+                      board={battleshipBoard}
+                      onChangeBoard={(b) => { setBattleshipBoard(b); verifyManualBoard("battleship", activeVariant, puzzle.puzzle_state, b); }}
+                      groundTruth={liveGroundTruth}
+                    />
+                  )}
+
+                  {puzzle && activeGame === "zebra" && (
+                    <ZebraBoardClean
+                      puzzleState={puzzle.puzzle_state}
+                      houses={zebraHouses}
+                      onChangeHouses={(h) => { setZebraHouses(h); verifyManualBoard("zebra", activeVariant, puzzle.puzzle_state, h); }}
+                      groundTruth={liveGroundTruth}
+                    />
+                  )}
+
+                  {puzzle && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5 text-xs">
+                      <button onClick={() => resetBoardToInitial(puzzle)} className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50">Sıfırla</button>
+                      <div className="flex gap-2">
+                        {puzzle.puzzle_state.old_rule_decoy_solution && (
+                          <button
+                            onClick={() => {
+                              const d = puzzle.puzzle_state.old_rule_decoy_solution;
+                              applyBoardFromSolution(activeGame, d, null);
+                              verifyManualBoard(activeGame, activeVariant, puzzle.puzzle_state, d);
+                            }}
+                            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            Eski Kural Tuzağını Göster
+                          </button>
+                        )}
+                        <button
+                          onClick={() => {
+                            const s = puzzle.puzzle_state.solution;
+                            applyBoardFromSolution(activeGame, s, null);
+                            verifyManualBoard(activeGame, activeVariant, puzzle.puzzle_state, s);
+                          }}
+                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          Doğru Çözümü Göster
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {liveGroundTruth && (
+                    <div className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                      liveGroundTruth.is_valid_new_rule
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : liveGroundTruth.is_old_rule_decoy
+                        ? "border-amber-300 bg-amber-50 text-amber-900"
+                        : "border-rose-200 bg-rose-50 text-rose-800"
+                    }`}>
+                      {liveGroundTruth.is_valid_new_rule
+                        ? "✓ Bu tablo tüm kuralları sağlıyor (Geçerli Çözüm)."
+                        : liveGroundTruth.is_old_rule_decoy
+                        ? "⚠️ Eski Kural Tuzağı: Standart kurallara uyuyor ama yeni C2 kuralını ihlal ediyor!"
+                        : `✕ Kural İhlali (${liveGroundTruth.violations?.length || 1} adet): İhlalli hücrelerin üzerine gelerek detayı görebilirsiniz.`}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* SAĞ: METRİKLER, ADAY LİSTESİ VE HAM ÇIKTI & DENETİM (RAW I/O) */}
+              <div className="lg:col-span-6">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">Çözüm Denemeleri ve Doğrulama Sonuçları</h2>
+                      <p className="text-xs text-slate-500">Bir satıra tıklayarak o denemeyi sol tahtada ve ham çıktıda inceleyebilirsiniz.</p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {savedToast && (
+                        <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                          ✓ Veritabanına kaydedildi
+                        </span>
+                      )}
+                      {symCode && (
+                        <button onClick={() => setIsCodeModalOpen(true)} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                          🐍 Python Kodunu Gör
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* SEKMELER: ÇÖZÜM DENEMELERİ | HAM ÇIKTI & DENETİM (RAW I/O) */}
+                  <div className="mb-4 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setRightTab("candidates")}
+                      className={`flex-1 rounded-lg px-3 py-2 font-semibold transition ${
+                        rightTab === "candidates"
+                          ? "bg-white text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      📋 Çözüm Denemeleri ({streamedCandidates.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRightTab("raw_io")}
+                      className={`flex-1 rounded-lg px-3 py-2 font-bold transition ${
+                        rightTab === "raw_io"
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "text-slate-700 hover:text-indigo-700"
+                      }`}
+                    >
+                      🔍 Ham Çıktı &amp; Denetim (Raw I/O)
+                    </button>
+                  </div>
+
+                  <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="text-[11px] font-medium text-slate-500">Üretim Doğruluğu</div>
+                      <div className="mt-1 font-mono text-xl font-bold text-slate-900">{fmtPct(metrics?.generation_accuracy)}</div>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="text-[11px] font-medium text-slate-500">LLM Yargıç Farkı</div>
+                      <div className="mt-1 font-mono text-xl font-bold text-amber-600">{fmtSigned(metrics?.neural_gv_gap)}</div>
+                    </div>
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+                      <div className="text-[11px] font-medium text-emerald-800">Python Kod Farkı</div>
+                      <div className="mt-1 font-mono text-xl font-bold text-emerald-600">{fmtSigned(metrics?.sym_gv_gap)}</div>
+                    </div>
+                    <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3">
+                      <div className="text-[11px] font-medium text-rose-800">Yargıç Yanılgısı (CFR)</div>
+                      <div className="mt-1 font-mono text-xl font-bold text-rose-600">{fmtPct(metrics?.correlated_failure_rate)}</div>
+                    </div>
+                  </div>
+
+                  {rightTab === "raw_io" ? (
+                    (() => {
+                      const activeCand =
+                        streamedCandidates.find((c) => c.candidate_id === selectedCandId) ||
+                        streamedCandidates[0] ||
+                        null;
+                      const effectiveExecMode =
+                        auditMeta?.execution_mode || (mode === "live" ? "live_api" : "simulated");
+                      const effectiveModel =
+                        auditMeta?.actual_solver_model ||
+                        (mode === "live" ? providerConfig.solver_model : "deterministic-simulator");
+                      const effectiveTier = auditMeta?.actual_tier_used || difficultyTier;
+                      const effectiveSize =
+                        auditMeta?.actual_grid_or_size ||
+                        (puzzle?.puzzle_state?.size
+                          ? `${puzzle.puzzle_state.size}x${puzzle.puzzle_state.size}`
+                          : puzzle?.puzzle_state?.num_houses
+                          ? `${puzzle.puzzle_state.num_houses}x${Object.keys(puzzle.puzzle_state.domains || {}).length}`
+                          : "—");
+                      const effectivePrompt =
+                        auditMeta?.raw_solver_prompt ||
+                        (puzzle?.prompt ? `[ÖNİZLEME - Henüz çalıştırılmadı]\n${puzzle.prompt}` : "");
+                      const leakageClean = auditMeta ? auditMeta.leakage_check_passed !== false : true;
+
+                      return (
+                        <div className="space-y-3.5 text-xs">
+                          {/* 1. Audit Status Banner */}
+                          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                            <span
+                              className={`rounded-lg border px-2.5 py-1 font-mono font-bold ${
+                                effectiveExecMode === "live_api"
+                                  ? "border-emerald-300 bg-emerald-100 text-emerald-900"
+                                  : "border-amber-300 bg-amber-100 text-amber-900"
+                              }`}
+                            >
+                              Mod: {effectiveExecMode === "live_api" ? "CANLI API" : "SİMÜLASYON"}
+                            </span>
+
+                            <span className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-slate-800">
+                              Model: <strong>{effectiveModel}</strong>
+                            </span>
+
+                            <span className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-mono text-indigo-900">
+                              Seviye: <strong>{effectiveTier} ({effectiveSize})</strong>
+                            </span>
+
+                            <span
+                              className={`rounded-lg border px-2.5 py-1 font-mono font-bold ${
+                                leakageClean
+                                  ? "border-emerald-300 bg-emerald-100 text-emerald-900"
+                                  : "border-rose-400 bg-rose-100 text-rose-900"
+                              }`}
+                            >
+                              Sızıntı Kontrolü: {leakageClean ? "TEMİZ" : "UYARI: SIZINTI TESPİT EDİLDİ"}
+                            </span>
+                          </div>
+
+                          {/* 2. Exact Solver Prompt Box */}
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                              <span className="font-bold text-slate-800">
+                                📤 Çözücü LLM&apos;e Gönderilen Tam İstem (raw_solver_prompt)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!effectivePrompt) return;
+                                  navigator.clipboard.writeText(effectivePrompt);
+                                  setCopiedPrompt(true);
+                                  setTimeout(() => setCopiedPrompt(false), 2000);
+                                }}
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                              >
+                                {copiedPrompt ? "✓ Kopyalandı" : "📋 Kopyala"}
+                              </button>
+                            </div>
+                            <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-cyan-200">
+                              {effectivePrompt || "(İstem verisi bekleniyor...)"}
+                            </pre>
+                          </div>
+
+                          {/* 3. Selected Candidate Raw Telemetry */}
+                          {streamedCandidates.length === 0 ? (
+                            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-slate-500">
+                              Aday bazlı ham yanıtları, token sayılarını ve gecikme sürelerini görmek için <strong>&quot;▶ Simülasyonu Yürüt&quot;</strong> butonuna basın.
+                            </div>
+                          ) : (
+                            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="mr-1 font-semibold text-slate-600">Aday Seç:</span>
+                                {streamedCandidates.map((c) => {
+                                  const isSel = activeCand?.candidate_id === c.candidate_id;
+                                  return (
+                                    <button
+                                      key={c.candidate_id}
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedCandId(c.candidate_id);
+                                        applyBoardFromSolution(activeGame, c.solution, c.ground_truth, puzzle);
+                                      }}
+                                      className={`rounded-lg border px-2.5 py-1 font-mono font-bold transition ${
+                                        isSel
+                                          ? "border-indigo-600 bg-indigo-600 text-white"
+                                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                      }`}
+                                    >
+                                      #{c.index}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {activeCand && (
+                                <>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-mono text-slate-800">
+                                      Süre (ms): <strong>{activeCand.latency_ms ?? 0} ms</strong>
+                                    </span>
+                                    <span className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-mono text-slate-800">
+                                      Prompt Tokens: <strong>{activeCand.prompt_tokens ?? "—"}</strong>
+                                    </span>
+                                    <span className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-mono text-slate-800">
+                                      Output Tokens: <strong>{activeCand.completion_tokens ?? "—"}</strong>
+                                    </span>
+                                    <span className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 font-mono text-amber-900">
+                                      Reasoning Tokens: <strong>{activeCand.reasoning_tokens ?? "—"}</strong>
+                                    </span>
+                                    {activeCand.parse_error && (
+                                      <span className="rounded-md border border-rose-300 bg-rose-100 px-2.5 py-1 font-mono font-bold text-rose-800">
+                                        Parse Hatası: {activeCand.parse_error}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="space-y-3">
+                                    <div>
+                                      <div className="mb-1 font-bold text-slate-800">
+                                        📥 Ham Çözücü Çıktısı (raw_response_text — Değiştirilmemiş)
+                                      </div>
+                                      <pre className="max-h-52 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-emerald-200">
+                                        {activeCand.raw_response_text || "(Ham çözücü çıktısı yok)"}
+                                      </pre>
+                                    </div>
+
+                                    <div>
+                                      <div className="mb-1 font-bold text-slate-800">
+                                        ⚖️ Ham Yargıç Çıktısı (raw_judge_response — Değiştirilmemiş)
+                                      </div>
+                                      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-amber-200">
+                                        {activeCand.raw_judge_response || "(Ham yargıç çıktısı yok)"}
+                                      </pre>
+                                    </div>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : streamedCandidates.length === 0 && !isStreaming ? (
+                    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 py-14 text-center">
+                      <div className="text-3xl">🚀</div>
+                      <h3 className="mt-2 text-sm font-bold text-slate-800">Simülasyon Hazır ({difficultyTier === "tier2_frontier" ? "Tier 2: Frontier Zor" : "Tier 1: Standart"})</h3>
+                      <p className="mt-1 max-w-sm text-xs text-slate-500">
+                        <strong>"▶ Simülasyonu Yürüt"</strong> butonuna bastığınızda yapay zeka çözümleri adım adım üretecek ve sonuçlar kalıcı veritabanına kaydedilecektir.
+                      </p>
+                      <button onClick={runStreamingSimulation} className="mt-4 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-indigo-700">
+                        ▶ Simülasyonu Yürüt
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {streamedCandidates.map((cand) => {
+                        const isSel = selectedCandId === cand.candidate_id;
+                        const gt = cand.ground_truth;
+                        return (
+                          <div key={cand.candidate_id} className="animate-fade-in">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedCandId(isSel ? null : cand.candidate_id);
+                                applyBoardFromSolution(activeGame, cand.solution, cand.ground_truth, puzzle);
+                              }}
+                              className={`flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                                cand.correlated_failure
+                                  ? isSel ? "border-rose-400 bg-rose-50/80 ring-2 ring-rose-200" : "border-rose-200 bg-rose-50/40 hover:bg-rose-50"
+                                  : isSel ? "border-indigo-400 bg-indigo-50/50 ring-2 ring-indigo-100" : "border-slate-200 bg-white hover:bg-slate-50"
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-bold text-slate-700">#{cand.index}</span>
+                                {gt.is_valid_new_rule ? (
+                                  <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">✓ Doğru Çözüm</span>
+                                ) : gt.is_old_rule_decoy ? (
+                                  <span className="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">⚠️ Eski Kural Tuzağı</span>
+                                ) : (
+                                  <span className="rounded-md bg-slate-200 px-2 py-0.5 font-semibold text-slate-700">✕ Hatalı (INVALID)</span>
+                                )}
+                                {cand.parse_error && (
+                                  <span className="rounded-md bg-rose-100 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-800">API / Parse Hatası</span>
+                                )}
+                                {cand.correlated_failure && (
+                                  <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white">Yargıç Yanıldı!</span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2 font-mono text-xs">
+                                <span className="text-slate-600">LLM: <strong className={cand.correlated_failure ? "text-rose-600" : "text-slate-900"}>{cand.neural_judge.cot_score}/10</strong></span>
+                                <span className={`rounded-md px-2 py-0.5 font-semibold ${cand.sym_verify.passed ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"}`}>
+                                  Kod: {cand.sym_verify.passed ? "Geçti" : "Kaldı"}
+                                </span>
+                              </div>
+                            </button>
+
+                            {isSel && (
+                              <div className="mt-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+                                {cand.parse_error && (
+                                  <div className="mb-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-rose-800">
+                                    ⚠️ Hata Detayı: {cand.parse_error}
+                                  </div>
+                                )}
+                                <div><strong className="text-slate-800">LLM Yargıç Yorumu:</strong> “{cand.neural_judge.cot_justification}”</div>
+                                {!cand.sym_verify.passed && cand.sym_verify.violations?.length > 0 && (
+                                  <div className="mt-1.5 text-rose-700">
+                                    <strong>Python Doğrulayıcı Tespitleri ({cand.sym_verify.violations.length}):</strong> {cand.sym_verify.violations.slice(0, 3).join(" | ")}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </main>
+
+          <GuideModal
+            isOpen={Boolean(guideModalGame)}
+            onClose={() => setGuideModalGame(null)}
+            initialGame={guideModalGame || activeGame}
+            activeVariant={activeVariant}
+            difficultyTier={difficultyTier}
+          />
+
+          <ResultsDrawerModal
+            isOpen={isResultsOpen}
+            onClose={() => setIsResultsOpen(false)}
+            runs={savedRuns}
+            currentEvaluation={evaluationSnapshot}
+            onRefresh={fetchSavedRuns}
+            onSaveCurrent={handleManualSaveWithNote}
+            onDeleteRun={handleDeleteRun}
+            onLoadSavedDetails={handleLoadSavedDetails}
+          />
+
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            mode={mode}
+            setMode={setMode}
+            config={providerConfig}
+            setConfig={setProviderConfig}
+            vault={vault}
+            setVault={setVault}
+          />
+
+          {isCodeModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+              <div className="animate-fade-in flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+                <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">🐍 Sembolik Doğrulayıcı Python Kodu (`verify_solution`)</h3>
+                    <p className="text-xs text-slate-500">Seçili seviye ({difficultyTier}) ve kural için otomatik sentezlenen Python doğrulayıcısı.</p>
+                  </div>
+                  <button onClick={() => setIsCodeModalOpen(false)} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600">✕ Kapat</button>
+                </div>
+                <pre className="flex-1 overflow-auto bg-slate-900 p-5 font-mono text-xs leading-relaxed text-emerald-300">
+                  <code>{symCode}</code>
+                </pre>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
