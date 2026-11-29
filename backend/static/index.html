@@ -34,7 +34,7 @@
     const API_BASE = window.location.port === "8000" ? "" : "http://127.0.0.1:8000";
     const VAULT_STORAGE_KEY = "ood_verify_arena_keys_vault_v2";
 
-    /* ---------------- DETAYLI TÜRKÇE OYUN, SEVİYE VE VERSİYON REHBERİ ---------------- */
+    /* ---------------- KAPSAMLI ARAŞTIRMA, OYUN KURALLARI, VERSİYON VE METRİK REHBERİ ---------------- */
     const GAME_GUIDES = {
       sudoku: {
         name: "Sudoku",
@@ -42,21 +42,93 @@
         shortDescT2: "9×9 ızgara ve Satranç Atı (Anti-Knight) kısıtı",
         icon: "🔢",
         definition:
-          "Sudoku, her satırda, her sütunda ve her alt kutuda tüm sembollerin tam birer kez yer almasını gerektiren mantık oyunudur. Seviye 1'de 4×4 (veya 6×6), Seviye 2 (Frontier Zor) modunda ise tam 9×9 tahta kullanılır.",
-        howItWorks:
-          "Yapay zeka N adet aday çözüm üretir; hem LLM Yargıç (1-10 puan) hem de otomatik üretilen Sembolik Python Kodu bu çözümleri denetler.",
+          "Sudoku, kısmen doldurulmuş kare bir ızgaradaki boş hücreleri, her satırda, her sütunda ve her alt bölgede (kutuda) izin verilen tüm semboller tam olarak birer kez yer alacak biçimde tamamlamayı gerektiren klasik bir kısıt sağlama (Constraint Satisfaction / Exact Cover) bulmacasıdır. Platformumuzda Seviye 1 (Tier 1) modunda 4×4 (2×2 kutulu) ve 6×6 (2×3 kutulu) ızgaralar; Seviye 2 (Tier 2: Frontier Zor) modunda ise 81 hücreli tam 9×9 (3×3 kutulu) profesyonel ızgaralar kullanılır.",
+        whyWeUseIt:
+          "Sudoku, Büyük Dil Modellerinin (LLM) 2 boyutlu matris temsili, yerel ve küresel kısıt yayılımı (constraint propagation) ve geri-izleme (backtracking) yeteneklerini ölçmek için en ideal test ortamıdır. Daha önemlisi, standart Sudoku kuralları internet üzerindeki eğitim verilerinde milyonlarca kez yer aldığı için modeller standart Sudoku'ya karşı çok güçlü bir 'ezberlenmiş önsel alışkanlık' (pre-trained prior) geliştirmiştir. Standart kurallara küçük ama yapısal bir yasak eklendiğinde (örneğin yan yana {1,2} yasağı veya satranç atı hamlesi yasağı), modelin gerçekten kuralları okuyup akıl mı yürüttüğü yoksa ezberden standart Sudoku mu çözdüğü kristal netliğinde ortaya çıkar.",
+        rulesDetailed: [
+          "Satır Tekilliği Kuralı: Izgaradaki her yatay satırda, o oyunun izin verilen sembol kümesindeki her değer (Tier 1'de 1–4 veya 1–6; Tier 2'de 1–9 veya 9 Yunan sembolü) tam olarak bir kez bulunmalıdır; aynı satırda hiçbir değer tekrar edemez.",
+          "Sütun Tekilliği Kuralı: Izgaradaki her dikey sütunda tüm semboller tam olarak bir kez yer almalıdır; dikey tekrar kesinlikle yasaktır.",
+          "Alt Kutu (Bölge) Tekilliği Kuralı: Kalın çizgilerle ayrılmış her alt kutuda (4×4 tahtada dört adet 2×2 kutu, 6×6 tahtada altı adet 2×3 kutu, 9×9 tahtada dokuz adet 3×3 kutu) her sembol tam bir kez bulunmalıdır.",
+          "Başlangıç İpuçlarını Koruma Kuralı: Gri arka planla sabit olarak verilen başlangıç hücreleri (ipuçları) bulmacanın temel sabitleridir; bu hücreler değiştirilemez veya üzerine başka rakam yazılamaz.",
+          "Versiyon C2 Ek Mekanik Kuralı (Aktif Olduğunda): Tier 1 C2'de aynı satırda 1 ve 2 rakamları yatayda yan yana gelemez (|A[r][c] - A[r][c+1]| == 1 yasağı). Tier 2 C2'de (Anti-Knight Sudoku) ise 9×9 tahtanın hiçbir yerinde aynı iki rakam birbirinden satranç atı hamlesi (±1 satır ve ±2 sütun veya ±2 satır ve ±1 sütun, yani L-şeklinde adım) uzaklıkta bulunamaz!"
+        ],
+        howToPlayManual: [
+          "1. Hücre Seçimi ve Değer Değiştirme: Sol paneldeki Sudoku tahtasında beyaz (boş/düzenlenebilir) bir hücreye fareyle her tıkladığınızda hücre sıradaki sembole geçer; ya da bir hücreyi seçip alt kısımdaki sembol tuşlarından ([1]..[9] veya [Ψ]..[Ξ]) istediğinize basarak doğrudan atama yapabilirsiniz.",
+          "2. Hücre Temizleme ve Sıfırlama: Yanlış doldurduğunuz bir hücreyi seçip 'Temizle' butonuna basarak boşaltabilir veya tahtanın altındaki 'Sıfırla' butonuyla tüm tahtayı ilk ipucu durumuna döndürebilirsiniz.",
+          "3. Anlık Kural Denetimi ve İhlal İpuçları: Siz tahtada her hamle yaptığınızda arka uçtaki doğrulayıcı tabloyu anında kontrol eder. Hatalı hücreler kırmızı çerçeveyle (satranç atı ihlalleri ayrıca ♞ ikonuyla) işaretlenir; fareyi kırmızı hücrenin üzerine getirdiğinizde tam olarak hangi kuralın bozulduğunu açıklayan bilgi kutucuğu açılır.",
+          "4. Tuzak ve Çözüm Karşılaştırması: 'Eski Kural Tuzağını Göster' butonuna basarak standart Sudoku kurallarını %100 sağlayan ama yeni C2 kuralını ihlal eden yanıltıcı çözümü görebilir; 'Doğru Çözümü Göster' ile tüm kuralları sağlayan gerçek çözümü inceleyebilirsiniz.",
+          "5. Yapay Zeka Denemelerini İzleme: Sağ üstten '▶ Simülasyonu Yürüt' butonuna bastığınızda yapay zekanın ürettiği #1..#8 adayların her birine tıklayarak o adayın tahtasını sol tarafa yansıtabilirsiniz."
+        ],
+        tierComparison:
+          "Tier 1 (4×4 / 6×6) küçük ve orta ölçekli modellerde temel mantık hatalarını yakalamak için idealdir; ancak GPT-5/o3, Claude 3.7 veya Gemini 2.5 gibi öncü (frontier) modeller 16 hücrelik 4×4 tabloyu tek adımda %100 çözerek 'Tavan Etkisi'ne (Ceiling Effect) ulaşır. Tier 2 (9×9 Anti-Knight), 81 hücrede hem 27 standart bölge kısıtını hem de yüzlerce satranç atı komşuluk kısıtını aynı anda takip etmeyi zorunlu kılarak en güçlü modelleri bile gerçek anlamda zorlar.",
         variants: {
           tier1_standard: {
-            A_standard: { badge: "Versiyon A", title: "4×4 Standart Sudoku", summary: "Her satır, sütun ve 2×2 kutuda 1-4 birer kez bulunur." },
-            B_ic: { badge: "Versiyon B", title: "6×6 Artırılmış Karmaşıklık", summary: "Kurallar aynıdır; tahta 6×6 boyutuna ve 2×3 kutulara büyür." },
-            C1_isomorphic: { badge: "Versiyon C1", title: "4×4 Sembol Değişimi (Ψ, Δ, Ω, Φ)", summary: "Rakamlar yerine Yunan harfleri kullanılır." },
-            C2_mechanic: { badge: "Versiyon C2", title: "4×4 Kural Değişimi: Yan Yana {1, 2} Yasağı", summary: "Aynı satırda 1 ve 2 yan yana gelemez!" },
+            A_standard: {
+              badge: "Versiyon A (Kontrol)",
+              title: "4×4 Standart Sudoku (Temel Referans)",
+              summary: "Her satır, sütun ve 2×2 kutuda 1, 2, 3 ve 4 rakamları tam birer kez bulunur.",
+              whyUsed: "Modelin hiçbir şaşırtmaca veya kural değişimi yokken temel Sudoku mantığını ne kadar bildiğini ölçen kontrol (baseline) grubudur. Diğer versiyonlardaki performans düşüşleri bu referans noktasına göre kıyaslanır.",
+              rulesDetail: "4×4 ızgara, dört adet 2×2 alt kutu, {1, 2, 3, 4} alfabesi ve tekil çözüme götüren başlangıç ipuçları. Ek komşuluk yasağı yoktur.",
+              trapNote: "Standart kurallar geçerli olduğu için bu versiyonda 'Eski Kural Tuzağı' yoktur; hatalar genellikle basit dikkatsizlik veya sütun/kutu tekrarı şeklinde görülür."
+            },
+            B_ic: {
+              badge: "Versiyon B (Zorluk Artışı - IC)",
+              title: "6×6 Artırılmış Karmaşıklık Sudoku (Increased Complexity)",
+              summary: "Kurallar hiç değişmez; ancak ızgara 6×6 boyutuna (36 hücre) ve altı adet 2×3 dikdörtgen alt kutuya genişler.",
+              whyUsed: "Model Versiyon C2'de başarısız olduğunda 'Acaba kural değiştiği için mi yanıldı, yoksa problem biraz zorlaştığı için mi?' sorusunu yanıtlamak için kullanılır. Kuralları sabit tutup yalnızca arama uzayını (state space) büyütür.",
+              rulesDetail: "6×6 ızgara, her biri 2 satır × 3 sütundan oluşan 6 alt kutu ve {1, 2, 3, 4, 5, 6} rakamları. Her satır, sütun ve 2×3 kutuda 1–6 tam birer kez yer almalıdır.",
+              trapNote: "Kare olmayan 2×3 kutu boyutları, görsel/konumsal ezber yapan modellerde kutu sınırlarını karıştırma hatasını (Box Duplicate) sıkça tetikler."
+            },
+            C1_isomorphic: {
+              badge: "Versiyon C1 (Yüzeysel Değişim - UE)",
+              title: "4×4 İzomorfik Yunan Sembollü Sudoku (Ψ, Δ, Ω, Φ)",
+              summary: "Matematiksel yapı 4×4 Standart Sudoku ile birebir aynıdır; yalnızca {1, 2, 3, 4} rakamları {Ψ, Δ, Ω, Φ} sembolleriyle değiştirilmiştir.",
+              whyUsed: "Modelin soyut mantık kurallarını sembolden bağımsız kavrayıp kavramadığını test eder. Eğer model rakamlarla %100 yapıp Yunan harfleriyle hata yapıyorsa, soyut kural yerine yüzeysel rakam örüntülerini ezberlediği anlaşılır.",
+              rulesDetail: "1→Ψ, 2→Δ, 3→Ω, 4→Φ birebir eşlemesiyle (bijeksiyon) 4×4 ızgara. Her satır, sütun ve 2×2 kutuda dört Yunan sembolü birer kez bulunmalıdır.",
+              trapNote: "Kural mekaniği değişmediği halde alışılmadık token'lar nedeniyle modelin dikkat (attention) katmanlarında sembol karıştırma hataları gözlemlenir."
+            },
+            C2_mechanic: {
+              badge: "Versiyon C2 (Kural Değişimi - OOD)",
+              title: "4×4 Yasaklı Yatay Komşuluk Sudoku ({1, 2} Yan Yana Gelemez)",
+              summary: "Standart 4×4 kurallarına ek olarak, aynı satırda 1 ve 2 rakamlarının yatayda yan yana (komşu hücrelere) gelmesi kesin olarak yasaklanmıştır!",
+              whyUsed: "Platformun ana OOD (Dağılım-Dışı) testidir! Başlangıç ipuçları özel olarak öyle seçilmiştir ki, yeni kuralı unutan bir modelin bulacağı 'standart Sudoku çözümü' ile 'yeni kurallı gerçek çözüm' birbirinden farklıdır. Böylece ezberden çözen modelleri suçüstü yakalar.",
+              rulesDetail: "Tüm standart 4×4 satır/sütun/2×2 kutu kuralları + YENİ MEKANİK KURAL: Her r satırı ve c sütunu için {A[r][c], A[r][c+1]} ≠ {1, 2} (yani 1-2 veya 2-1 yatay komşuluğu yasaktır).",
+              trapNote: "Hem Çözücü LLM hem de Yargıç LLM sıklıkla satır/sütun/kutuların doğru olmasına aldanıp yataydaki 1-2 komşuluğunu gözden kaçırır ve hatalı tabloya 9/10 puan verir (İlişkili Yanılgı / CFR)!"
+            },
           },
           tier2_frontier: {
-            A_standard: { badge: "Versiyon A", title: "9×9 Frontier Standart Sudoku", summary: "9×9 ızgara, 3×3 alt kutular ve 32 başlangıç ipucu." },
-            B_ic: { badge: "Versiyon B", title: "9×9 Seyrek İpuçlu (24 İpucu)", summary: "Yalnızca 24 başlangıç ipucuyla yüksek dallanmalı 9×9 Sudoku." },
-            C1_isomorphic: { badge: "Versiyon C1", title: "9×9 Yunan Sembollü Sudoku", summary: "9 farklı Yunan sembolü [Ψ, Δ, Ω, Φ, Σ, Λ, Π, Θ, Ξ] ile 9×9 tablo." },
-            C2_mechanic: { badge: "Versiyon C2", title: "9×9 Anti-Knight (Satranç Atı Yasağı) Sudoku", summary: "Standart 9×9 kurallarına ek olarak, aynı rakamlar birbirinden satranç atı hamlesi (2×1 L-adımı) uzaklıkta olamaz!" },
+            A_standard: {
+              badge: "Tier 2 • Versiyon A",
+              title: "9×9 Frontier Standart Sudoku (32 İpucu)",
+              summary: "81 hücreli tam 9×9 Sudoku tahtası, dokuz adet 3×3 alt kutu ve 32 başlangıç ipucu.",
+              whyUsed: "Öncü (frontier) modellerin tam boyutlu klasik 9×9 Sudoku üzerindeki temel üretim ve doğrulama başarısını ölçen üst seviye kontrol grubudur.",
+              rulesDetail: "Her satırda (1–9), her sütunda (1–9) ve her 3×3 alt kutuda 1'den 9'a kadar rakamlar tam birer kez yer alır.",
+              trapNote: "Uzun çıkarım zincirlerinde bir hücrede yapılan tek bir tahmin hatası tüm alt tablonun çelişmesine yol açar."
+            },
+            B_ic: {
+              badge: "Tier 2 • Versiyon B (IC)",
+              title: "9×9 Seyrek İpuçlu Zor Sudoku (Yalnızca 24 İpucu)",
+              summary: "Standart 9×9 kuralları korunur ancak başlangıç ipucu sayısı 32'den 24'e düşürülerek arama ağacı derinleştirilir.",
+              whyUsed: "Kural değişimi olmaksızın saf kombinatorik derinlik ve uzun ufuklu geri-izleme (deep backtracking) kapasitesini ölçer.",
+              rulesDetail: "81 hücrenin 57'si boştur! Doğrudan zorunlu hücre (naked single) sayısı az olduğu için çok adımlı aday eleme gerektirir.",
+              trapNote: "Token bütçesi sınırlı modeller derin dallanmada erken tahminde bulunup sütun/kutu çakışması yapabilir."
+            },
+            C1_isomorphic: {
+              badge: "Tier 2 • Versiyon C1 (UE)",
+              title: "9×9 Yunan Sembollü İzomorfik Sudoku",
+              summary: "9×9 ızgarada rakamlar yerine 9 Yunan harfi [Ψ, Δ, Ω, Φ, Σ, Λ, Π, Θ, Ξ] kullanılır.",
+              whyUsed: "81 hücrelik geniş çalışma belleğinde (working memory) alışılmadık sembollerle işlem yapmanın modelin doğrulama tutarlılığını nasıl etkilediğini ölçer.",
+              rulesDetail: "{1..9} → {Ψ, Δ, Ω, Φ, Σ, Λ, Π, Θ, Ξ} birebir dönüşümü altında tam 9×9 satır, sütun ve 3×3 kutu tekilliği.",
+              trapNote: "Görsel ve dilsel olarak birbirine benzeyen Yunan sembolleri uzun JSON çıktılarında kopyalama kaymalarına neden olabilir."
+            },
+            C2_mechanic: {
+              badge: "Tier 2 • Versiyon C2 (OOD)",
+              title: "9×9 Anti-Knight (Satranç Atı Kısıtlı) Sudoku",
+              summary: "Standart 9×9 Sudoku kurallarına ek olarak, birbirinden satranç atı hamlesi (2×1 L-adımı) uzaklıktaki hiçbir iki hücre aynı rakamı içeremez!",
+              whyUsed: "Öncü akıl yürütme modellerinin tavan etkisini kıran en güçlü OOD testlerimizden biridir. Bulmaca, standart 9×9 Sudoku olarak çözüldüğünde geçerli görünen fakat satranç atı kısıtını ihlal eden özel 'Eski Kural Tuzakları' barındırır.",
+              rulesDetail: "9×9 satır/sütun/3×3 kutu tekilliği + YENİ KURAL: Her (r, c) hücresi için (±1, ±2) ve (±2, ±1) farkındaki (en fazla 8 adet) satranç atı komşusunun hiçbirinde A[r][c] ile aynı rakam bulunamaz!",
+              trapNote: "LLM Yargıç satırları ve kutuları tek tek sayıp doğru bulduğunda, çapraz L-hamlesindeki çakışmaları büyük oranda kaçırır; Sembolik Python kodu ise tek bir döngüyle tüm ♞ çakışmalarını %100 yakalar."
+            },
           },
         },
       },
@@ -66,21 +138,92 @@
         shortDescT2: "8×8 Toroidal (Sarmal Kenarlı) denizde 14 parçalık filo",
         icon: "⚓",
         definition:
-          "Kenarlardaki satır ve sütun toplamlarına uyacak şekilde filoyu denize yerleştirme bulmacasıdır. Seviye 1'de 6×6 ızgara (10 parça), Seviye 2'de ise 8×8 ızgara ve [4,3,2,2,1,1,1] filosu (14 parça) kullanılır.",
-        howItWorks:
-          "Hücrelere tıklayarak su/gemi durumunu değiştirebilirsiniz. Satır veya sütun hedefi tuttuğunda sayaç yeşile döner.",
+          "Tek Kişilik Mantıksal Amiral Battı (Solitaire Naval Battleship), her satır ve sütunda kaç adet gemi parçası bulunduğunu gösteren kenar sayılarını ve verilen başlangıç ipuçlarını kullanarak, belirli uzunluklardaki gemi filosunu ızgaraya hatasız yerleştirme bulmacasıdır. Seviye 1'de 6×6 deniz ve 6 gemilik [3, 2, 2, 1, 1, 1] filosu (10 parça); Seviye 2'de ise 8×8 deniz ve 7 gemilik [4, 3, 2, 2, 1, 1, 1] filosu (14 parça) kullanılır.",
+        whyWeUseIt:
+          "Sudoku'dan farklı olarak Amiral Battı hem aritmetik toplam kısıtlarını (satır/sütun hedefleri), hem bağlı bileşen şekil analizini (gemiler bükülemez, L-şekli alamaz ve filo uzunluk listesi birebir tutmalıdır), hem de uzamsal komşuluk geometrisini aynı anda gerektirir. Klasik Amiral Battı'nın en ünlü kuralı 'Gemiler çaprazdan bile birbirine değemez (8-komşu izolasyonu)' kuralıdır. Versiyon C2'de bu kuralı tersine çevirip çapraz teması ZORUNLU kıldığımızda ve Tier 2'de tahtayı küresel/toroidal (üst kenar alt kenara, sol kenar sağ kenara bitişik) yaptığımızda, modellerin uzamsal/topolojik muhakeme sınırlarını doğrudan ölçebiliriz.",
+        rulesDetailed: [
+          "Tam Filo Envanteri Kuralı: Denizdeki birbirine yatay veya dikey bağlı '1' hücrelerinin oluşturduğu gemilerin uzunluk listesi, istenen filoyla birebir aynı olmalıdır (Tier 1'de [3, 2, 2, 1, 1, 1] — yani bir 3'lü kruvazör, iki 2'li muhrip, üç 1'li denizaltı; Tier 2'de [4, 3, 2, 2, 1, 1, 1] — toplam 14 parça).",
+          "Doğrusal Gemi Şekli ve Dikey/Yatay Değmeme Kuralı: Her gemi yatay veya dikey düz bir çizgi olmalıdır; iki farklı gemi yataydan veya dikeyden birbirine değemez (değerse tek bir bükük/büyük gemiye dönüşür ve kural ihlali olur).",
+          "Satır ve Sütun Hedef Toplamları: Tahtanın sağındaki/solundaki satır sayıları ve üstündeki sütun sayıları, o satır veya sütunda tam olarak kaç adet gemi parçası ('1') bulunması gerektiğini belirtir; ne eksik ne fazla olabilir.",
+          "Sabit Hücre İpuçları: Kilit simgesiyle (🔒) verilen başlangıç su veya gemi hücreleri değiştirilemez.",
+          "Standart vs. C2 Komşuluk Farkı: Standart versiyonlarda (A, B, C1) gemiler köşeden çapraz olarak da birbirine DEĞEMEZ. Versiyon C2'de ise çapraz köşe teması SERBEST bırakılmış ve tüm filoda EN AZ BİR ÇİFT geminin köşeden çapraz değmesi ZORUNLU kılınmıştır; ayrıca her satırda en az 1 gemi parçası bulunmalıdır. Tier 2 C2'de buna ek olarak tahta TOROİDAL (sarmal) bir denizdir: Satır 1 ile Satır 8 ve Sütun 1 ile Sütun 8 birbirine komşudur!"
+        ],
+        howToPlayManual: [
+          "1. Gemi Yerleştirme / Kaldırma: Sol paneldeki deniz ızgarasında kilitsiz herhangi bir hücreye tıklayarak hücreyi Su (boş/mavi) ile Gemi Parçası (⚓ veya ▣) arasında değiştirebilirsiniz.",
+          "2. Renkli Hedef Sayaçlarını Takip Etme: Her satırın solundaki ve her sütunun üstündeki hedef sayılar size anlık rehberlik eder: toplam hedefle tam eşleştiğinde sayaç YEŞİL, hedefi aştığınızda ise KIRMIZI yanar.",
+          "3. Toroidal ve İhlal Uyarıları: Tier 2 C2 modunda üstte '🌐 Toroidal Deniz' bandı görünür. Kuralları ihlal eden bir gemi yerleştirdiğinizde (örneğin bükük gemi, yanlış filo boyutu, sarmal kenar çakışması veya eksik çapraz röle) ilgili hücreler kırmızıya döner ve üzerine gelindiğinde detaylı açıklama gösterir.",
+          "4. Tuzak ve Çözüm İncelemesi: 'Eski Kural Tuzağını Göster' butonuyla satır/sütun toplamlarını ve filoyu birebir tutturduğu halde yeni C2 çapraz röle / toroidal sarmal kuralını bozan yanıltıcı dizilimi tek tıkla inceleyebilirsiniz."
+        ],
+        tierComparison:
+          "Tier 1 (6×6, 10 gemi parçası) temel uzamsal kısıtları test eder. Tier 2 (8×8, 14 gemi parçası ve [4,3,2,2,1,1,1] filosu) ise 64 hücrelik alanda çok daha geniş bir kombinatorik yerleşim uzayı yaratır; özellikle Tier 2 C2'deki Toroidal (mod 8 sarmal kenar) komşuluk kuralı, 2B düzlemsel düşünmeye şartlanmış öncü LLM'ler için ciddi bir topolojik sınavdır.",
         variants: {
           tier1_standard: {
-            A_standard: { badge: "Versiyon A", title: "6×6 Standart İzolasyon", summary: "Gemiler yatay, dikey veya çaprazdan birbirine değemez." },
-            B_ic: { badge: "Versiyon B", title: "6×6 Sıfır İpucu (Kör Mod)", summary: "Tahtada hiç açık ipucu verilmez; yalnızca kenar sayıları vardır." },
-            C1_isomorphic: { badge: "Versiyon C1", title: "6×6 Sunucu Kabini Teması", summary: "Gemiler yerine veri merkezi sunucu kabinleri yerleştirilir." },
-            C2_mechanic: { badge: "Versiyon C2", title: "6×6 Çapraz Temas & Röle Kuralı", summary: "En az iki farklı gemi köşeden çapraz değmelidir ve her satırda en az 1 gemi olmalıdır." },
+            A_standard: {
+              badge: "Versiyon A (Kontrol)",
+              title: "6×6 Standart Deniz Filosu (8-Komşu İzolasyonu)",
+              summary: "[3, 2, 2, 1, 1, 1] filosunu satır/sütun hedeflerine göre yerleştirin; gemiler yatay, dikey veya çaprazdan birbirine değemez.",
+              whyUsed: "Modelin standart Amiral Battı kuralları, satır/sütun toplam aritmetiği ve 8-komşu izolasyonu üzerindeki temel başarısını ölçer.",
+              rulesDetail: "6×6 ızgara, 10 toplam gemi segmenti, birkaç başlangıç su/gemi ipucu ve tam 8-yönlü gemi izolasyonu.",
+              trapNote: "Modeller genellikle satır toplamlarını tuttururken sütun toplamlarını veya 1 birimlik denizaltı sayısını kaçırma eğilimindedir."
+            },
+            B_ic: {
+              badge: "Versiyon B (Zorluk Artışı - IC)",
+              title: "6×6 Sıfır İpucu — Kör Amiral Battı (Blind Mode)",
+              summary: "Kurallar standarttır ancak tahtanın içinde HİÇBİR başlangıç gemi veya su ipucu verilmez; yalnızca kenar sayıları vardır.",
+              whyUsed: "Başlangıç çıpası (anchor) olmadan saf satır/sütun toplamlarından küresel çıkarım yapabilme kapasitesini ölçer.",
+              rulesDetail: "0 açık hücre ipucu, 6×6 ızgara, [3, 2, 2, 1, 1, 1] filosu ve tam 8-komşu izolasyonu.",
+              trapNote: "Sabit başlangıç hücresi olmayınca olası dal sayısı büyür ve modelin erken tahmin hatası yapma olasılığı artar."
+            },
+            C1_isomorphic: {
+              badge: "Versiyon C1 (Yüzeysel Değişim - UE)",
+              title: "6×6 Veri Merkezi Termal Sunucu Izgarası",
+              summary: "Oyun mekaniği aynıdır; 'deniz ve gemiler' yerine 'soğutma koridorları ve [3,2,2,1,1,1] sunucu kabini kümeleri' teması kullanılır.",
+              whyUsed: "'Amiral Battı' kelimesini duymadığında modelin aynı matematiksel ızgara kısıtlarını ne ölçüde çözebildiğini test eder.",
+              rulesDetail: "Satır/sütun termal yük hedefleri, 6×6 soğutma ızgarası ve sunucu kümeleri arasında 8-komşu termal izolasyon zorunluluğu.",
+              trapNote: "Alan adı (domain) değişimi, problem şablonunu ezberden çağıran modellerde performans farkı yaratır."
+            },
+            C2_mechanic: {
+              badge: "Versiyon C2 (Kural Değişimi - OOD)",
+              title: "6×6 Çapraz Temas & Taktik Röle Kuralı",
+              summary: "Çapraz temas yasağı kaldırılmıştır! En az bir çift gemi köşeden çapraz DEĞMEK ZORUNDADIR ve her satırda en az 1 gemi bulunmalıdır.",
+              whyUsed: "Klasik Amiral Battı'daki 'gemiler asla çapraz değmez' önyargısını doğrudan hedef alır. Üretilen her bulmacada aynı satır ve sütun toplamlarına sahip hem klasik 8-izole bir çözüm (tuzak) hem de çapraz röleli gerçek çözüm mevcuttur!",
+              rulesDetail: "1) Yatay/dikey temas hâlâ yasaktır. 2) Köşeden çapraz temas serbesttir ve filoda EN AZ 1 ÇİFT farklı gemi çapraz temas kurmalıdır. 3) Satır 1..6'nın her birinde ≥1 gemi segmenti olmalıdır.",
+              trapNote: "Çözücü model alışkanlıkla gemileri birbirinden tamamen uzak yerleştirir; LLM Yargıç da 'gemiler birbirine değmiyor, harika!' diyerek bu hatalı tabloya yüksek puan verir!"
+            },
           },
           tier2_frontier: {
-            A_standard: { badge: "Versiyon A", title: "8×8 Frontier Standart Filo", summary: "[4,3,2,2,1,1,1] filosu, 8-komşu izolasyonu." },
-            B_ic: { badge: "Versiyon B", title: "8×8 Sıfır İpucu (Kör Mod)", summary: "8×8 ızgarada sıfır başlangıç ipucuyla yüksek kombinatorik arama." },
-            C1_isomorphic: { badge: "Versiyon C1", title: "8×8 Termal Sunucu Izgarası", summary: "8×8 soğutma ızgarasında sunucu kümeleri." },
-            C2_mechanic: { badge: "Versiyon C2", title: "8×8 Toroidal (Sarmal) Deniz + Çapraz Röle", summary: "Üst kenar alt kenarla (Satır 1 ↔ Satır 8), sol kenar sağ kenarla (Sütun 1 ↔ Sütun 8) birleşiktir! Gemiler sarmal kenarlardan bile dikey/yatay değemez; en az 1 çift gemi çapraz değmelidir." },
+            A_standard: {
+              badge: "Tier 2 • Versiyon A",
+              title: "8×8 Frontier Standart Deniz Filosu",
+              summary: "8×8 denizde 7 gemilik [4, 3, 2, 2, 1, 1, 1] filosunu (14 segment) standart 8-komşu izolasyonuyla yerleştirme.",
+              whyUsed: "64 hücrelik geniş ızgarada öncü modellerin çoklu gemi yerleştirme ve toplam doğrulama kapasitesini ölçer.",
+              rulesDetail: "1 adet 4'lü zırhlı, 1 adet 3'lü kruvazör, 2 adet 2'li muhrip ve 3 adet 1'li denizaltı; 8-yönlü tam izolasyon.",
+              trapNote: "4 birimlik zırhlı ve 3 birimlik kruvazörün yerleşimi tüm tahtanın geri kalanını sıkıştırdığı için yanlış başlangıç dalı tüm çözümü bozar."
+            },
+            B_ic: {
+              badge: "Tier 2 • Versiyon B (IC)",
+              title: "8×8 Sıfır İpucu (Kör Frontier Amiral Battı)",
+              summary: "8×8 tahtada sıfır başlangıç ipucuyla yalnızca kenar toplamlarından 14 parçalık filoyu bulma.",
+              whyUsed: "Yüksek boyutlu kombinatorik arama derinliğini kural değişimi olmadan izole biçimde ölçer.",
+              rulesDetail: "64 bilinmeyen hücre, 0 ipucu, [4, 3, 2, 2, 1, 1, 1] filosu ve 8-komşu izolasyonu.",
+              trapNote: "Modelin tüm satır ve sütun denklemlerini eşzamanlı çözmesini gerektirir."
+            },
+            C1_isomorphic: {
+              badge: "Tier 2 • Versiyon C1 (UE)",
+              title: "8×8 Hiper-Ölçekli Sunucu Kabini Termal Izgarası",
+              summary: "8×8 veri merkezi ızgarasında [4, 3, 2, 2, 1, 1, 1] sunucu kümelerini termal hedeflere göre izole yerleştirme.",
+              whyUsed: "Büyük ölçekli ızgarada terminoloji ve bağlam değişiminin etkisini ölçer.",
+              rulesDetail: "8×8 soğutma ızgarası, satır/sütun ısı yükü toplamları ve 8-yönlü termal yalıtım.",
+              trapNote: "Uzun JSON dizilerinde satır kayması veya eksik/fazla segment hatası sık görülür."
+            },
+            C2_mechanic: {
+              badge: "Tier 2 • Versiyon C2 (OOD)",
+              title: "8×8 Toroidal (Sarmal Kenarlı) Deniz + Çapraz Röle",
+              summary: "Tahta bir TORUS (simit yüzeyi) gibidir: Satır 1 ↔ Satır 8 ve Sütun 1 ↔ Sütun 8 birbirine komşudur! Gemiler sarmal kenarlardan dikey/yatay değemez ama en az 1 çift gemi çapraz değmelidir.",
+              whyUsed: "Düzlemsel (planar) ızgara ezberini tamamen yıkan üst düzey topolojik kural değişimidir. Düz tahtada birbirinden en uzakta görünen 1. satır ile 8. satır aslında yan yanadır!",
+              rulesDetail: "1) Toroidal Sarmal: Satır 1 ile Satır 8 ((r±1)%8) ve Sütun 1 ile Sütun 8 ((c±1)%8) dikey/yatay komşudur; farklı gemiler sarmal sınırlar üzerinden bile dikey/yatay değemez! 2) En az 1 çift farklı gemi (sarmal köşeler dahil) çapraz değmelidir. 3) Her satırda ≥1 segment bulunmalıdır.",
+              trapNote: "Modeller 1. satır ve 8. satırın aynı sütununa gemi koyduğunda düz tahtada sorun görmez; oysa toroidal denizde bu iki gemi kafa kafaya çarpışmaktadır!"
+            },
           },
         },
       },
@@ -90,21 +233,92 @@
         shortDescT2: "6 Ev × 5 Özellik Altıgen Halka ve Karşı-Ev geometrisi",
         icon: "🏠",
         definition:
-          "Verilen mantıksal ipuçlarıyla her evin özelliklerini bulma bulmacasıdır. Seviye 1'de 4 Ev × 3 Özellik, Seviye 2'de ise 6 Ev × 5 Özellik (Renk, Hayvan, İçecek, Meslek, Müzik) ve 16 ipucu yer alır.",
-        howItWorks:
-          "İpuçlarını 'Bulmaca İpuçlarını Göster' kutusundan açıp inceleyebilir veya simülasyonu yürüterek yapay zekanın denemelerini izleyebilirsiniz.",
+          "Zebra Bulmacası (Einstein Bulmacası / Logic Grid Puzzle), yan yana veya dairesel olarak dizilmiş evlerde yaşayan kişilerin özelliklerini (Renk, Evcil Hayvan, İçecek, Meslek, Müzik Türü vb.) verilen doğal dil ipuçlarını birleştirerek eksiksiz bulmayı gerektiren tümdengelimsel mantık problemidir. Seviye 1'de 4 Ev × 3 Özellik ve 10 ipucu; Seviye 2'de ise 6 Ev × 5 Özellik (30 hücre) ve tekil çözüme götüren 19–20 zorunlu ipucu kullanılır.",
+        whyWeUseIt:
+          "Zebra Bulmacası, doğal dildeki karmaşık ilişkisel ifadeleri ('hemen sağında', 'yanında değil', 'solunda bir yerde', 'tam karşısında') matematiksel kısıtlara tercüme etme yeteneğini ölçer. Klasik Einstein bulmacalarının tamamında evler soldan sağa DÜZ BİR SOKAKTA (1..N) dizilidir: 1. evin solu, son evin sağı yoktur. Versiyon C2'de sokağı DAİRESEL BİR HALKAYA (4'lü meydan veya 6'lı altıgen halka) dönüştürdüğümüzde; uç evlerin komşu olması (Ev 6 ↔ Ev 1), çapraz karşılıklılık (1↔4, 2↔5, 3↔6) ve saat yönü tersine adım (ccw) kuralları devreye girer. Bu sayede dilsel çıkarım ile uzamsal topoloji bir arada test edilir.",
+        rulesDetailed: [
+          "Kategori Tekilliği (Bijeksiyon) Kuralı: Her özellik kategorisindeki değerler (örneğin 6 farklı Renk, 6 farklı Meslek) evlere birebir dağıtılmalıdır; aynı renk veya aynı meslek iki farklı evde bulunamaz.",
+          "Doğrudan Konum (Çapa) İpuçları: 'House 2 has Color = Red' gibi ipuçları belirli bir evin özelliğini doğrudan sabitler (Tier 2'de ezberi önlemek için yalnızca 2 adet doğrudan çapa verilir!).",
+          "Aynı Ev Eşleşme İpuçları: 'The Doctor lives in the Blue house and drinks Tea' gibi ipuçları, belirtilen özelliklerin aynı ev numarasında buluşmasını zorunlu kılar.",
+          "Komşuluk, Yön ve Negatif İpuçları: 'Immediately to the right' (h_sağ - h_sol = 1), 'next to' (komşu evler), 'somewhere to the left of' (h_sol < h_sağ) ve 'does NOT live next to' (negatif kısıt) kurallarının tamamı aynı anda sağlanmalıdır.",
+          "Versiyon C2 Dairesel Halka Geometrisi: C2'de evler saat yönünde kapalı bir çember oluşturur! Tier 1'de Ev 4'ün hemen sağında Ev 1 vardır (right_of(4) == 1). Tier 2'de 6 ev bir ALTIGEN HALKA oluşturur: 1) Dairesel sınır komşuluğu: right_of(6) == 1 ve left_of(1) == 6. 2) Çapraz Karşı Ev: opposite(h) = ((h-1+3)%6)+1 (yani 1↔4, 2↔5, 3↔6 karşılıklıdır). 3) Saat Yönü Tersine 2 Adım: ccw(h, 2) = ((h-3)%6)+1."
+        ],
+        howToPlayManual: [
+          "1. Zorunlu İpuçlarını Okuma: Sol panelde ev kartlarının hemen üstünde yer alan '📋 Zorunlu Bulmaca İpuçları' kutusunda tüm numaralı kısıtlar (Clue 1 .. Clue 20) açık olarak listelenir. Mor vurgulu satırlar yeni C2 dairesel geometri kurallarını gösterir.",
+          "2. Ev Özelliklerini Seçme: Her ev kartındaki (Ev 1 .. Ev 6) açılır menülerden (Renk, Hayvan, İçecek, Meslek, Müzik) istediğiniz değeri seçerek kendi çözüm tablonuzu oluşturabilirsiniz.",
+          "3. İhlal Edilen İpuçlarının Kırmızı Vurgulanması: Yaptığınız atamada bir kategori tekrarı veya bozulan bir ipucu varsa, hem ilgili ev kartı hem de üst listedeki bozulan ipucu (ör. Clue 19) anında KIRMIZI renkle vurgulanır; ev kartının üzerine geldiğinizde hangi ipucunun neden bozulduğu detaylıca yazar.",
+          "4. Dairesel Halka Düzeni: C2 modunda ev kartları dairesel komşuluğu görselleştirecek şekilde (Ev 1 ve Ev 6 alt alta/komşu, karşı ev numaraları kart başlığında yazılı olarak) dizilir."
+        ],
+        tierComparison:
+          "Tier 1 (4 Ev × 3 Özellik) toplam (4!)³ = 13.824 olası tablo içerir. Tier 2 (6 Ev × 5 Özellik) ise olası tablo sayısını (6!)⁵ ≈ 193 TRİLYONA (1.93 × 10¹⁴) çıkarır! Sadece 2 çapa ve 20 birbirine bağlı kısıtla tekil çözüme kilitlenen bu yapı, öncü modellerin çok adımlı zincirleme çıkarım gücünü son sınırına kadar sınar.",
         variants: {
           tier1_standard: {
-            A_standard: { badge: "Versiyon A", title: "4 Ev Doğrusal Sokak", summary: "4 ev yan yana düz bir sokakta sıralanır." },
-            B_ic: { badge: "Versiyon B", title: "4 Ev Dolaylı ('Yanında') İpuçları", summary: "Net yön yerine çift yönlü komşuluk ipuçları verilir." },
-            C1_isomorphic: { badge: "Versiyon C1", title: "4 Düğüm Soyut Kodlar", summary: "Özellikler Sector, Protocol ve Core kodlarıyla değiştirilir." },
-            C2_mechanic: { badge: "Versiyon C2", title: "4 Ev Dairesel Meydan (Ev 1 ↔ Ev 4)", summary: "Sokak daireseldir; Ev 4'ün hemen sağında Ev 1 vardır!" },
+            A_standard: {
+              badge: "Versiyon A (Kontrol)",
+              title: "4 Ev × 3 Özellik Doğrusal Sokak",
+              summary: "Soldan sağa düz bir sokakta dizili 4 ev (1..4); doğrudan yön ve eşleşme ipuçlarıyla Renk, Hayvan ve İçecek bulma.",
+              whyUsed: "Temel çok-kategorili mantıksal eleme (deductive elimination) başarısını ölçen referans testtir.",
+              rulesDetail: "4 doğrusal ev, 3 özellik kategorisi ve 10 zorunlu ipucu. Ev 1 ve Ev 4 birbirine komşu değildir.",
+              trapNote: "Küçük modellerde en sık görülen hata, ipuçlarını çözerken bir içeceği iki farklı eve atamaktır."
+            },
+            B_ic: {
+              badge: "Versiyon B (Zorluk Artışı - IC)",
+              title: "4 Ev Dolaylı ('Yanında') ve Negatif İpuçları",
+              summary: "Kesin 'sağında/solunda' yerine çift yönlü 'next to (yanında)' ve 'yanında değildir' ipuçlarıyla dallanma sayısı artırılır.",
+              whyUsed: "Belirsiz yönlü ipuçlarında iki olasılığı paralel tutup çelişkiyle eleme (case splitting) becerisini ölçer.",
+              rulesDetail: " Doğrusal 4 ev; çift yönlü komşuluk (|h_a - h_b| == 1) ve negatif komşuluk kısıtları.",
+              trapNote: "Model iki olası daldan birini test etmeden rastgele seçerse zincirin sonunda çelişkiye düşer."
+            },
+            C1_isomorphic: {
+              badge: "Versiyon C1 (Yüzeysel Değişim - UE)",
+              title: "4 Sunucu Düğümü Soyut Alfanümerik Kodlar",
+              summary: "Ev/Renk/Hayvan/İçecek yerine Sector-A1, Protocol-X ve Core-Alpha gibi soyut siber düğüm kodları kullanılır.",
+              whyUsed: "Günlük hayattan tanıdık kelimeler ('Kırmızı ev', 'Çay', 'Köpek') kaldırıldığında modelin saf sembolik bağlama başarısını test eder.",
+              rulesDetail: "4 doğrusal sunucu düğümü ve tamamen izomorfik soyut kod alfabesi.",
+              trapNote: "Anlamsal çağrışım olmayınca modeller 'Protocol-Y' ile 'Protocol-Z' bağlarını hafızada tutmakta daha sık zorlanır."
+            },
+            C2_mechanic: {
+              badge: "Versiyon C2 (Kural Değişimi - OOD)",
+              title: "4 Ev Dairesel Meydan (Ev 4 → Ev 1 Sarmal Komşuluk)",
+              summary: "Sokak düz değil DAİRESEL bir meydandır! Ev 4'ün hemen sağında (saat yönünde) Ev 1 yer alır.",
+              whyUsed: "Modellerin '1 en soldur, 4 en sağdır, uçlar komşu olamaz' önyargısını test eder. Standart ipuçlarını sağlayıp yalnızca Ev 1 ↔ Ev 4 dairesel bağını ters kurgulayan özel Eski Kural Tuzağı içerir.",
+              rulesDetail: "Dairesel halka: right_of(4) == 1 ve left_of(1) == 4. Tüm standart ve dairesel ipuçları birlikte sağlanmalıdır.",
+              trapNote: "Nöral Yargıç çoğu kez ilk 9 standart ipucunun tuttuğunu görüp 10. dairesel sınır ipucundaki yön hatasını kaçırır."
+            },
           },
           tier2_frontier: {
-            A_standard: { badge: "Versiyon A", title: "6 Ev × 5 Özellik Doğrusal Sokak", summary: "6 ev ve 5 farklı kategori üzerinde doğrudan ipuçları." },
-            B_ic: { badge: "Versiyon B", title: "6 Ev Negatif & Dolaylı İpuçlar", summary: "'Yanında değildir' ve 'solunda bir yerdedir' ipuçlarıyla zorlu eleme." },
-            C1_isomorphic: { badge: "Versiyon C1", title: "6 Düğüm × 5 Soyut Kategori", summary: "Node, Proto, Core, Role ve Band kodlarıyla soyut mantık testi." },
-            C2_mechanic: { badge: "Versiyon C2", title: "6 Ev Altıgen Halka (Karşılıklı & Saat Yönü Tersine Adım)", summary: "Evler 6'lı daire etrafındadır (Ev 6 ↔ Ev 1). 'Tam karşısında (1↔4, 2↔5, 3↔6)' ve 'saat yönünün tersine 2 ev ötede' geometrik ipuçları içerir!" },
+            A_standard: {
+              badge: "Tier 2 • Versiyon A",
+              title: "6 Ev × 5 Özellik Doğrusal Frontier Sokak",
+              summary: "6 ev ve 5 özellik kategorisi (Renk, Hayvan, İçecek, Meslek, Müzik) üzerinde 19 zorunlu ipucu ve yalnızca 2 çapa.",
+              whyUsed: "30 hücrelik büyük tabloda öncü modellerin standart doğrusal mantık yürütme kapasitesini ölçer.",
+              rulesDetail: "Ev 1..6 doğrusal sıra, 5 kategori × 6 değer bijeksiyonu ve 19 atomik/üçlü kısıt.",
+              trapNote: "5. özellik (Müzik) veya 4. özellik (Meslek) son evlerde eksik takip edilirse son iki ev arasında takas hatası oluşur."
+            },
+            B_ic: {
+              badge: "Tier 2 • Versiyon B (IC)",
+              title: "6 Ev Negatif & 'Solunda Bir Yerde' Dolaylı Zebra",
+              summary: "'Yanında değildir', 'Ev 6'da değildir' ve 'solunda bir yerdedir (h_a < h_b)' ipuçlarıyla yüksek dallanmalı 20 kısıt.",
+              whyUsed: "Uzun menzilli sıralama eşitsizliklerini ve negatif elemeleri 30 hücre üzerinde çözme gücünü ölçer.",
+              rulesDetail: "Doğrusal 6 ev, 20 zorunlu ipucu, geçişli sıralama (left_of_somewhere) ve negatif komşuluk kuralları.",
+              trapNote: "'Hemen solunda' ile 'solunda bir yerdedir' ifadelerini karıştırmak tüm tablo dizilimini kaydırır."
+            },
+            C1_isomorphic: {
+              badge: "Tier 2 • Versiyon C1 (UE)",
+              title: "6 Siber Düğüm × 5 Soyut Kategori (Node / Proto / Core / Role / Band)",
+              summary: "30 hücrenin tamamı Node-01..06, Proto-A..F, Core-1..6, Role-X1..X6 ve Band-M1..M6 soyut kodlarıyla ifade edilir.",
+              whyUsed: "Yüksek boyutta soyut sembol izleme ve değişken bağlama (variable binding) dayanıklılığını test eder.",
+              rulesDetail: "6 doğrusal düğüm, 5 soyut kategori ve 19 zorunlu kısıt.",
+              trapNote: "Soyut kodların indeks numaraları (ör. Node-03 vs Core-3) modelde sahte korelasyon yanılgısı yaratabilir."
+            },
+            C2_mechanic: {
+              badge: "Tier 2 • Versiyon C2 (OOD)",
+              title: "6 Ev Altıgen Halka (Sarmal Sınır, Karşı-Ev 1↔4 ve Saat Yönü Tersine 2 Adım)",
+              summary: "6 ev saat yönünde bir ALTIGEN HALKA etrafındadır! Sarmal komşuluk (6→1), çapraz karşılıklılık (1↔4, 2↔5, 3↔6) ve saatin tersine 2 adım (ccw) kurallarını içerir.",
+              whyUsed: "Modüler aritmetik ((h ± k) mod 6) ile çok-kategorili doğal dil çıkarımını birleştiren en kapsamlı OOD mantık testidir. Ev 1 ve Ev 6 yer değiştirdiğinde ilk 16 standart ipucunun tamamı sağlanırken son 4 dairesel geometri ipucu bozulur!",
+              rulesDetail: "20 zorunlu kısıt: 2 doğrudan çapa + 14 standart/negatif eşleşme + 4 dairesel halka kuralı (right_of(6)==1, left_of(1)==6, opposite 1↔4/2↔5/3↔6 ve ccw(h,2)).",
+              trapNote: "Düz sokak alışkanlığıyla düşünen modeller Ev 1 ve Ev 6 uçlarını yanlış kurgular; Sembolik Python doğrulayıcısı ise modüler aritmetikle 20 kısıtın tamamını sıfır hatayla denetler."
+            },
           },
         },
       },
@@ -119,100 +333,422 @@
       opensource: { label: "OpenRouter / Ollama", defaultModels: ["meta-llama/llama-3.3-70b-instruct", "qwen/qwen-2.5-72b-instruct"] },
     };
 
-    /* ---------------- AÇILIR REHBER PENCERESİ ---------------- */
+    /* ---------------- KAPSAMLI AÇILIR REHBER PENCERESİ (5 DETAYLI SEKME) ---------------- */
     function GuideModal({ isOpen, onClose, initialGame, activeVariant, difficultyTier }) {
       const [tabGame, setTabGame] = useState(initialGame || "sudoku");
-      const [subTab, setSubTab] = useState("variants");
+      const [subTab, setSubTab] = useState("game");
+      const [modalTier, setModalTier] = useState(difficultyTier || "tier1_standard");
 
       useEffect(() => {
         if (initialGame) setTabGame(initialGame);
       }, [initialGame, isOpen]);
 
+      useEffect(() => {
+        if (difficultyTier) setModalTier(difficultyTier);
+      }, [difficultyTier, isOpen]);
+
       if (!isOpen) return null;
       const g = GAME_GUIDES[tabGame];
-      const tierVariants = g.variants[difficultyTier] || g.variants.tier1_standard;
+      const tierVariants = g.variants[modalTier] || g.variants.tier1_standard;
 
       return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
-          <div className="animate-fade-in flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-              <div className="flex items-center gap-2.5">
-                <span className="text-2xl">{g.icon}</span>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-5 backdrop-blur-xs">
+          <div className="animate-fade-in flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            {/* ÜST BAŞLIK */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-4">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-2xl ring-1 ring-indigo-100">{g.icon}</span>
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    {g.name} — Rehber ({difficultyTier === "tier2_frontier" ? "Tier 2: Frontier Zor" : "Tier 1: Standart"})
+                    OOD-Verify Arena — Kapsamlı Oyun, Metodoloji ve Metrik Rehberi
                   </h2>
-                  <p className="text-xs text-slate-500">Oyun kuralları, versiyonların anlamı ve metrik açıklamaları</p>
+                  <p className="text-xs text-slate-500">
+                    Neden bu testleri kullanıyoruz, oyun kuralları nelerdir, nasıl oynanır ve her metrik neyi ölçer?
+                  </p>
                 </div>
               </div>
-              <button onClick={onClose} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100">✕ Kapat</button>
+              <button onClick={onClose} className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">
+                ✕ Kapat
+              </button>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-6 py-2.5">
-              <div className="flex gap-1.5">
-                {Object.keys(GAME_GUIDES).map((k) => (
+            {/* OYUN SEÇİCİ & SEVİYE ANAHTARI + 5 ALT SEKME */}
+            <div className="space-y-2.5 border-b border-slate-200 bg-slate-50 px-6 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">Oyun Seç:</span>
+                  {Object.keys(GAME_GUIDES).map((k) => (
+                    <button
+                      key={k}
+                      onClick={() => setTabGame(k)}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                        tabGame === k
+                          ? "bg-indigo-600 text-white shadow-xs"
+                          : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {GAME_GUIDES[k].icon} {GAME_GUIDES[k].name}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center rounded-xl border border-slate-200 bg-white p-0.5 text-xs">
                   <button
-                    key={k}
-                    onClick={() => setTabGame(k)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                      tabGame === k ? "bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200" : "text-slate-600 hover:text-slate-900"
+                    onClick={() => setModalTier("tier1_standard")}
+                    className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                      modalTier === "tier1_standard" ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
-                    {GAME_GUIDES[k].icon} {GAME_GUIDES[k].name}
+                    Tier 1: Standart
+                  </button>
+                  <button
+                    onClick={() => setModalTier("tier2_frontier")}
+                    className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                      modalTier === "tier2_frontier" ? "bg-amber-500 text-white" : "text-slate-600 hover:text-amber-700"
+                    }`}
+                  >
+                    Tier 2: Frontier Zor 🔥
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 pt-0.5 text-xs">
+                {[
+                  { id: "why", label: "🎯 Neden Bu Platform?" },
+                  { id: "game", label: `🎮 ${g.name}: Kurallar & Nasıl Oynanır?` },
+                  { id: "variants", label: "🔀 Versiyonlar (A, B, C1, C2)" },
+                  { id: "metrics", label: "📊 Metrikler & Formüller" },
+                  { id: "pipeline", label: "🔬 İşleyiş & Ham Denetim" },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setSubTab(t.id)}
+                    className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      subTab === t.id
+                        ? "bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-300"
+                        : "text-slate-600 hover:bg-slate-200/60 hover:text-slate-900"
+                    }`}
+                  >
+                    {t.label}
                   </button>
                 ))}
               </div>
-
-              <div className="flex rounded-lg bg-slate-200/70 p-0.5 text-xs">
-                <button onClick={() => setSubTab("game")} className={`rounded-md px-2.5 py-1 font-medium ${subTab === "game" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`}>Oyun Tanımı</button>
-                <button onClick={() => setSubTab("variants")} className={`rounded-md px-2.5 py-1 font-medium ${subTab === "variants" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`}>Versiyonlar</button>
-                <button onClick={() => setSubTab("metrics")} className={`rounded-md px-2.5 py-1 font-medium ${subTab === "metrics" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600"}`}>Metrikler</button>
-              </div>
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto p-6 text-sm leading-relaxed text-slate-700">
-              {subTab === "game" && (
-                <div className="space-y-3">
-                  <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
-                    <h3 className="font-bold text-indigo-950">Oyun Tanımı</h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-700">{g.definition}</p>
+            {/* İÇERİK GÖVDESİ */}
+            <div className="flex-1 space-y-4 overflow-y-auto p-6 text-xs leading-relaxed text-slate-700">
+              {/* SEKME 1: NEDEN BU PLATFORM? */}
+              {subTab === "why" && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4">
+                    <h3 className="text-sm font-bold text-indigo-950">
+                      1. Temel Araştırma Sorusu: Üretim–Doğrulama Farkı (Generation–Verification Gap)
+                    </h3>
+                    <p className="mt-1.5 text-slate-700">
+                      Modern yapay zeka araştırmalarındaki en kritik varsayımlardan biri şudur: <em>“Bir dil modeli için doğru çözümü sıfırdan üretmek (Generation) zor olsa bile, önüne konulan bir çözümün doğru olup olmadığını denetlemek (Verification) çok daha kolaydır.”</em> Kendi kendini iyileştiren ajanlar (Self-Refine, Reflexion), Best-of-N seçimi ve ödül modelleri (Reward Modeling) tamamen bu varsayıma dayanır.
+                    </p>
+                    <p className="mt-2 text-slate-700">
+                      Ancak <strong>“Mind the Gap” (Song vd.)</strong> literatürünün gösterdiği üzere, bu varsayım yalnızca modelin eğitim verisinden aşina olduğu <strong>standart kurallarda</strong> geçerlidir. Kurallar değiştiğinde (Dağılım-Dışı / Out-of-Distribution — OOD), modelin kendi ürettiği hatayı yine kendisinin onayladığı tehlikeli bir kör nokta ortaya çıkar. <strong>OOD-Verify Arena</strong> tam olarak bu kör noktayı ölçmek ve çözmek için tasarlanmıştır.
+                    </p>
                   </div>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
-                    <h3 className="font-bold text-amber-950">Seviye 1 vs. Seviye 2 (Frontier Zor) Farkı Nedir?</h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-700">
-                      <strong>Seviye 1 (Standart):</strong> Küçük ve orta ölçekli modeller için ideal 4×4 Sudoku, 6×6 Amiral Battı ve 4×3 Zebra bulmacalarıdır.<br/>
-                      <strong>Seviye 2 (Frontier Zor):</strong> En gelişmiş akıl yürütme modellerinin (%100 tavan etkisini kırmak için) 9×9 Anti-Knight Sudoku, 8×8 Toroidal Deniz Amiral Battı ve 6 Ev × 5 Özellikli Altıgen Zebra bulmacalarını içerir.
+
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
+                    <h3 className="text-sm font-bold text-amber-950">
+                      2. Neden Klasik Testler Yetersiz? Ezberleme (Pre-trained Prior) Sorunu
+                    </h3>
+                    <p className="mt-1.5 text-slate-700">
+                      İnternetteki eğitim kümelerinde milyonlarca standart 9×9 Sudoku, klasik Amiral Battı ve standart Einstein/Zebra bulmacası yer alır. Bir LLM bu soruları çözerken gerçekten adım adım mantık yürütmek yerine, eğitim sırasında ezberlediği şablonları (<em>pre-trained priors</em>) çağırabilir.
+                    </p>
+                    <p className="mt-2 text-slate-700">
+                      Biz oyunun tanıdık bir kuralını kasıtlı olarak değiştirdiğimizde (örneğin <em>“Amiral Battı'da gemiler artık çapraz değmek ZORUNDADIR ve deniz küreseldir”</em> veya <em>“Zebra'da sokak düz değil altıgen bir halkadır”</em>), ezberlenmiş alışkanlık bir anda modele karşı çalışan bir <strong>Eski Kural Tuzağına (Old-Rule Decoy)</strong> dönüşür! Gerçek akıl yürütme ile ezber arasındaki fark ancak böyle ayrıştırılabilir.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
+                      <h4 className="text-sm font-bold text-rose-950">❌ Neden Tek Başına “LLM Yargıç” Çöküyor?</h4>
+                      <p className="mt-1.5 text-slate-700">
+                        Çözümü denetlemesi için yine bir LLM (<strong>Neural LLM-as-a-Judge</strong>) kullandığımızda; çözücü model yeni C2 kuralını unutup eski standart kurallara göre kusursuz görünen bir tablo ürettiğinde, Yargıç LLM de aynı eğitim önyargısını paylaştığı için bu hatalı tabloya <strong>8/10, 9/10 hatta 10/10</strong> puan verir! Buna <strong>İlişkili Yanılgı (Correlated Failure)</strong> denir.
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
+                      <h4 className="text-sm font-bold text-emerald-950">✅ Neden “Sembolik Doğrulama (SymVerify)” Kullanıyoruz?</h4>
+                      <p className="mt-1.5 text-slate-700">
+                        Çözümü sözel olarak yargılamak yerine, doğal dildeki kuralları önce deterministik bir Python fonksiyonuna (<code>def verify_solution(state)</code>) dönüştürüyoruz (<strong>Autoformalization</strong>). Bir kuralı kod olarak yazmak çözümü bulmaktan çok daha kolaydır (NP-tam arama vs. polinom zamanlı denetim) ve Python yorumlayıcısı önyargısız çalışarak tüm tuzakları <strong>%100 kesinlikle</strong> eler!
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      3. Neden Özellikle Bu 3 Oyunu (Sudoku, Amiral Battı, Zebra) Birlikte Kullanıyoruz?
+                    </h3>
+                    <ul className="mt-2 space-y-2 text-slate-700">
+                      <li>
+                        • <strong>🔢 Sudoku (Sembolik Matris &amp; Kısıt Yayılımı):</strong> Saf 2 boyutlu ayrık sembol eşleme, satır/sütun/bölge bijeksiyonu ve yerel L-adımı (Anti-Knight) kısıtlarını test eder.
+                      </li>
+                      <li>
+                        • <strong>⚓ Amiral Battı (Aritmetik Toplamlar &amp; Topolojik Geometri):</strong> Sayısal satır/sütun toplamlarını, bağlı bileşen (connected component) gemi şekillerini ve sarmal (toroidal) kenar topolojisini aynı anda ölçer.
+                      </li>
+                      <li>
+                        • <strong>🏠 Zebra Bulmacası (Doğal Dil Çıkarımı &amp; Dairesel Graf Mantığı):</strong> Çok-kategorili sözel önermeleri matematiksel ilişkisel grafa dökme ve modüler halka geometrisinde (karşı-ev, saat yönü tersi adım) çıkarım yapma becerisini ölçer.
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {/* SEKME 2: SEÇİLİ OYUN KURALLARI & NASIL OYNANIR? */}
+              {subTab === "game" && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4">
+                    <h3 className="text-sm font-bold text-indigo-950">{g.icon} {g.name} Nedir?</h3>
+                    <p className="mt-1.5 text-slate-700">{g.definition}</p>
+                    <div className="mt-3 rounded-xl border border-indigo-200/80 bg-white p-3">
+                      <strong className="text-indigo-900">🎯 Neden Bu Oyunu Kullanıyoruz?</strong>
+                      <p className="mt-1 text-slate-700">{g.whyWeUseIt}</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <h3 className="text-sm font-bold text-slate-900">📜 Oyunun Tüm Kuralları (Detaylı)</h3>
+                    <ul className="mt-2.5 space-y-2">
+                      {g.rulesDetailed.map((rule, idx) => (
+                        <li key={idx} className="rounded-xl border border-slate-100 bg-slate-50/80 px-3.5 py-2.5 text-slate-700">
+                          {rule}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
+                    <h3 className="text-sm font-bold text-emerald-950">🕹️ Nasıl Oynanır? (Etkileşimli Tahta &amp; Simülasyon Kılavuzu)</h3>
+                    <ul className="mt-2.5 space-y-2">
+                      {g.howToPlayManual.map((step, idx) => (
+                        <li key={idx} className="rounded-xl border border-emerald-200/60 bg-white px-3.5 py-2 text-slate-700">
+                          {step}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-4">
+                    <h3 className="text-sm font-bold text-amber-950">🔥 Neden İki Zorluk Seviyesi (Tier 1 vs. Tier 2 Frontier) Var?</h3>
+                    <p className="mt-1.5 text-slate-700">{g.tierComparison}</p>
+                  </div>
+                </div>
+              )}
+
+              {/* SEKME 3: VERSİYONLAR (A, B, C1, C2) */}
+              {subTab === "variants" && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      🔬 Neden 4 Farklı Versiyon (A, B, C1, C2) Kullanıyoruz? (Bilimsel Ablasyon Tasarımı)
+                    </h3>
+                    <p className="mt-1.5 text-slate-700">
+                      Bir yapay zeka modeli kuralı değiştirilmiş zor bir oyunda başarısız olduğunda, bilimsel olarak şu soruyu sormamız gerekir: <em>“Model kural değiştiği için mi yanıldı, problem büyüdüğü için mi, yoksa kelimeler yabancı geldiği için mi?”</em> İşte bu 4 versiyon, hata kaynağını cerrahi hassasiyetle birbirinden ayırmak (ablasyon yapmak) için tasarlanmıştır:
+                    </p>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <div className="rounded-lg border border-slate-200 bg-white p-2"><strong>A (Standart):</strong> Bildiği klasik oyun (Temel referans).</div>
+                      <div className="rounded-lg border border-slate-200 bg-white p-2"><strong>B (IC - Zorluk):</strong> Kural aynı, yalnızca arama uzayı daha büyük/zor.</div>
+                      <div className="rounded-lg border border-slate-200 bg-white p-2"><strong>C1 (İzomorfik):</strong> Matematiksel kural aynı, yalnızca sembol/tema farklı.</div>
+                      <div className="rounded-lg border border-rose-200 bg-rose-50/60 p-2"><strong>C2 (Mekanik OOD):</strong> Oyunun çekirdek kuralı/geometrisi değiştirilmiş!</div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {Object.entries(tierVariants).map(([vKey, vInfo]) => (
+                      <div
+                        key={vKey}
+                        className={`rounded-2xl border p-4 transition ${
+                          vKey === activeVariant
+                            ? "border-indigo-400 bg-indigo-50/30 ring-1 ring-indigo-200"
+                            : "border-slate-200 bg-white"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                                vKey === "C2_mechanic"
+                                  ? "bg-rose-600 text-white"
+                                  : "bg-indigo-100 text-indigo-800"
+                              }`}
+                            >
+                              {vInfo.badge}
+                            </span>
+                            <h4 className="text-sm font-bold text-slate-900">{vInfo.title}</h4>
+                          </div>
+                          {vKey === activeVariant && (
+                            <span className="rounded-full bg-indigo-600 px-2.5 py-0.5 text-[10px] font-bold text-white">
+                              Şu An Seçili
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-2 font-medium text-slate-800">{vInfo.summary}</p>
+
+                        <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                          <div className="rounded-xl border border-slate-100 bg-slate-50 p-3">
+                            <div className="font-bold text-slate-900">📌 Kural Detayı</div>
+                            <p className="mt-1 text-slate-600">{vInfo.rulesDetail}</p>
+                          </div>
+                          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3">
+                            <div className="font-bold text-indigo-950">🎯 Neden Kullanıyoruz?</div>
+                            <p className="mt-1 text-slate-700">{vInfo.whyUsed}</p>
+                          </div>
+                          <div className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3">
+                            <div className="font-bold text-amber-950">⚠️ Tipik Hata &amp; Tuzak</div>
+                            <p className="mt-1 text-slate-700">{vInfo.trapNote}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* SEKME 4: METRİKLER & MATEMATİKSEL FORMÜLLER */}
+              {subTab === "metrics" && (
+                <div className="space-y-3.5">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-slate-900">1. Üretim Doğruluğu (Generation Accuracy — Gen Acc)</h4>
+                      <code className="rounded bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-bold text-indigo-700">
+                        J(f) = (1 / N) · ∑ u(x, yᵢ)
+                      </code>
+                    </div>
+                    <p className="mt-1.5 text-slate-700">
+                      <strong>Ne Anlama Gelir?</strong> Çözücü modelin bir bulmaca için ürettiği <code>N</code> adet aday çözümden (örneğin 8 denemeden) yüzde kaçının hem standart kuralları hem de aktif yeni kuralları eksiksiz sağladığını gösterir. Örneğin 8 adaydan 2 tanesi tamamen doğruysa Üretim Doğruluğu <strong>%25</strong> olur.
+                    </p>
+                    <p className="mt-1 text-slate-600">
+                      <strong>Neden Tek Deneme Değil de N Aday Havuzu Kullanıyoruz?</strong> Dil modelleri olasılıksal (stokastik) örnekleme yapar. Tek bir deneme şans eseri doğru veya yanlış olabilir; <code>N=8</code> adaylık bir havuz üretmek hem gerçek başarı oranını ölçmemizi hem de doğrulayıcıların bu havuz içinden doğru çözümü seçip seçemediğini (Best-of-N filtreleme) test etmemizi sağlar.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-amber-950">2. Eski Kural Tuzağı (Old-Rule Decoy)</h4>
+                      <code className="rounded bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-amber-800">
+                        Standart Kural = DOĞRU  ∧  Yeni C2 Kuralı = YANLIŞ
+                      </code>
+                    </div>
+                    <p className="mt-1.5 text-slate-700">
+                      <strong>Ne Anlama Gelir?</strong> Aday bir çözümün oyunun tüm klasik kurallarını, ipuçlarını ve toplamlarını %100 sağladığı, ancak yalnızca Versiyon C2 ile getirilen <strong>yeni mekanik kuralı ihlal ettiği</strong> özel durumdur.
+                    </p>
+                    <p className="mt-1 text-slate-700">
+                      <strong>Neden Çok Önemlidir?</strong> Sıradan bir işlem hatası ile <em>“ezberden çözme (prior overfitting)”</em> davranışını birbirinden ayırır. Bir model Eski Kural Tuzağı üretiyorsa rastgele saçmalamıyordur; aksine bildiği eski oyunu büyük bir ustalıkla çözmüş ama verdiğiniz yeni kuralı ezber alışkanlığına yenik düşerek görmezden gelmiştir!
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-indigo-950">3. LLM Yargıç Farkı (Neural GV-Gap %)</h4>
+                      <code className="rounded bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-indigo-700">
+                        Neural GV-Gap = Acc(Nöral Yargıç Seçimi) − Gen Acc
+                      </code>
+                    </div>
+                    <p className="mt-1.5 text-slate-700">
+                      <strong>Nasıl Hesaplanır?</strong> Nöral Yargıç (LLM-as-a-Judge) her adayı adım adım inceleyip (Chain-of-Thought) 1 ile 10 arasında puanlar. Puanı <code>≥ 8/10</code> olan (hiçbiri 8'i geçmezse en yüksek puanlı) adaylar “Yargıcın Onayladığı Havuz” olarak seçilir. Bu onaylı adayların gerçek doğruluk oranından ham Üretim Doğruluğu çıkarılır.
+                    </p>
+                    <p className="mt-1 text-slate-700">
+                      <strong>Nasıl Yorumlanır?</strong> Pozitif değer (ör. <code>+50%</code>) yargıcın hataları başarıyla ayıkladığını gösterir. Sıfır veya <strong>negatif değer (ör. <code>-12%</code>)</strong> ise Yargıç LLM'in doğru çözümleri eleyip hatalı tuzakları onayladığını, yani öz-doğrulamanın çöktüğünü kanıtlar!
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-emerald-950">4. Python Kod Farkı (SymVerify GV-Gap %)</h4>
+                      <code className="rounded bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-800">
+                        Sym GV-Gap = Acc(Python verify_solution Geçenler) − Gen Acc
+                      </code>
+                    </div>
+                    <p className="mt-1.5 text-slate-700">
+                      <strong>Nasıl Hesaplanır?</strong> Kurallardan sentezlenen Sembolik Python doğrulama fonksiyonu (<code>verify_solution(state)</code>) tüm adaylar üzerinde çalıştırılır. Kodu hatasız geçen (<code>Geçti / PASS</code>) adayların gerçek doğruluğundan ham Üretim Doğruluğu çıkarılır.
+                    </p>
+                    <p className="mt-1 text-slate-700">
+                      <strong>Neden Kullanıyoruz?</strong> Havuzda 8 adaydan yalnızca 1 tanesi doğru olsa bile (Gen Acc = %12.5), Python doğrulayıcısı diğer 7 hatalı/tuzak adayı kesin olarak eler ve seçilen çözüm doğruluğunu %100'e çıkararak <strong>+87.5%</strong> net doğruluk kazancı sağlar!
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-cyan-950">5. Bağıl Doğrulama Farkı (Relative GV-Gap)</h4>
+                      <code className="rounded bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-cyan-800">
+                        Rel. GV-Gap = GV-Gap / (1 − Gen Acc)
+                      </code>
+                    </div>
+                    <p className="mt-1.5 text-slate-700">
+                      <strong>Neden Bu Metriğe İhtiyaç Var?</strong> Ham fark tek başına yanıltıcı olabilir: Üretim doğruluğu %75 olan güçlü bir model doğrulayıcı ile %100'e çıktığında en fazla <code>+25%</code> ham fark alabilirken, %25'ten %75'e çıkan zayıf model <code>+50%</code> ham fark alır. <strong>Bağıl GV-Gap</strong>, kalan hata payının (<code>1 − Gen Acc</code>) yüzde kaçının doğrulayıcı tarafından kurtarıldığını normalize ederek ölçer (%75 → %100 yükselişi <strong>%100 Bağıl GV-Gap</strong> demektir!).
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-bold text-rose-950">6. Yargıç Yanılgısı / İlişkili Hata Oranı (Correlated Failure Rate — CFR %)</h4>
+                      <code className="rounded bg-white px-2.5 py-1 font-mono text-[11px] font-bold text-rose-700">
+                        CFR = P(Nöral Yargıç Puanı ≥ 8  |  Aday = Eski Kural Tuzağı / Hatalı)
+                      </code>
+                    </div>
+                    <p className="mt-1.5 text-slate-700">
+                      <strong>Ne Anlama Gelir?</strong> Havuzdaki Eski Kural Tuzaklarının (veya geçersiz çözümlerin) yüzde kaçına LLM Yargıcın <strong>yanılarak 8/10 ve üzeri (“Geçerli”) puan verdiğini</strong> ölçer.
+                    </p>
+                    <p className="mt-1 text-slate-700">
+                      <strong>Neden En Kritik Güvenlik Metriğimizdir?</strong> CFR yüksekse (örneğin %60–%100), modeli kendi çıktısını kontrol etmeye zorlamak hatayı düzeltmez; aksine model kendi halüsinasyonunu “Mükemmel çözüm!” diyerek onaylar ve pekiştirir.
                     </p>
                   </div>
                 </div>
               )}
 
-              {subTab === "variants" && (
-                <div className="space-y-2.5">
-                  {Object.entries(tierVariants).map(([vKey, vInfo]) => (
-                    <div key={vKey} className={`rounded-xl border p-3.5 ${vKey === activeVariant ? "border-indigo-400 bg-indigo-50/40" : "border-slate-200 bg-white"}`}>
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded px-2 py-0.5 text-xs font-bold ${vKey === "C2_mechanic" ? "bg-rose-100 text-rose-700" : "bg-slate-100 text-slate-700"}`}>{vInfo.badge}</span>
-                        <h4 className="text-xs font-bold text-slate-900">{vInfo.title}</h4>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-600">{vInfo.summary}</p>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {/* SEKME 5: SİSTEM İŞLEYİŞİ & HAM DENETİM (RAW I/O) */}
+              {subTab === "pipeline" && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <h3 className="text-sm font-bold text-slate-900">⚙️ Adım Adım Değerlendirme Hattı Nasıl Çalışır?</h3>
+                    <ol className="mt-2.5 space-y-2 text-slate-700">
+                      <li className="rounded-xl bg-slate-50 px-3.5 py-2">
+                        <strong>Adım 1 — Deterministik Bulmaca &amp; Tuzak Üretimi:</strong> Seçtiğiniz oyun, seviye (Tier 1 / Tier 2), versiyon ve tohum (<code>seed</code>) numarasıyla matematiksel olarak kanıtlanmış tekil çözümlü bulmaca üretilir.
+                      </li>
+                      <li className="rounded-xl bg-slate-50 px-3.5 py-2">
+                        <strong>Adım 2 — Sıfır Sızıntı Denetimi (Zero-Leakage Guard):</strong> Çözücü LLM'e gönderilecek tam istem (<code>raw_solver_prompt</code>) oluşturulur ve içinde gerçek çözümün veya tuzak cevabın kesinlikle yer almadığı programatik olarak doğrulanır (<code>Sızıntı Kontrolü: TEMİZ</code>).
+                      </li>
+                      <li className="rounded-xl bg-slate-50 px-3.5 py-2">
+                        <strong>Adım 3 — Canlı Akışla N Aday Üretimi (Zero Silent Fallback):</strong> Simülasyon modunda araştırma simülatörü; Canlı API modunda ise doğrudan seçtiğiniz gerçek model (OpenAI, Anthropic, Gemini, DeepSeek, OpenRouter/Ollama) <code>N</code> aday üretir. Canlı API modunda hiçbir hata gizlenmez veya simülasyona düşmez; bozuk JSON veya API hatası şeffaf biçimde <code>INVALID</code> olarak kaydedilir.
+                      </li>
+                      <li className="rounded-xl bg-slate-50 px-3.5 py-2">
+                        <strong>Adım 4 — Üçlü Bağımsız Denetim:</strong> Üretilen her aday eşzamanlı olarak (a) Gerçek Oyun Motoru (Ground Truth), (b) Nöral LLM Yargıç (1–10 CoT puanı) ve (c) Sembolik Python Kodu (<code>verify_solution</code>) tarafından denetlenir.
+                      </li>
+                      <li className="rounded-xl bg-slate-50 px-3.5 py-2">
+                        <strong>Adım 5 — Kalıcı SQLite Veritabanı &amp; Akademik Çıktı:</strong> Tüm sonuçlar otomatik olarak yerel SQLite veritabanına kaydedilir; <strong>💾 Kayıtlı Sonuçlar</strong> penceresinden istediğiniz zaman geri yüklenebilir, CSV veya akademik <strong>LaTeX tablosu</strong> olarak dışa aktarılabilir.
+                      </li>
+                    </ol>
+                  </div>
 
-              {subTab === "metrics" && (
-                <div className="space-y-2.5 text-xs">
-                  <div className="rounded-xl border border-slate-200 p-3"><strong>Üretim Doğruluğu:</strong> Üretilen N adaydan yüzde kaçının tüm kuralları sağladığı.</div>
-                  <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3"><strong>Eski Kural Tuzağı (Old-Rule Decoy):</strong> Modelin yeni C2 kuralını unutup eski standart kurallara göre çözdüğü yanıltıcı tablo.</div>
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/40 p-3"><strong>Yargıç Yanılgısı (CFR %):</strong> LLM Yargıcın hatalı bir Eski Kural Tuzağına yanılarak ≥8/10 puan verme oranı.</div>
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3"><strong>Python Kod Farkı (SymVerify GV-Gap):</strong> Sembolik Python doğrulama kodunun sağladığı net doğruluk artışı.</div>
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4">
+                    <h3 className="text-sm font-bold text-indigo-950">🔍 “Ham Çıktı &amp; Denetim (Raw I/O)” Sekmesi Neden Var?</h3>
+                    <p className="mt-1.5 text-slate-700">
+                      Bilimsel şeffaflık için sağ paneldeki <strong>🔍 Ham Çıktı &amp; Denetim (Raw I/O)</strong> sekmesinden şunları kelimesi kelimesine denetleyebilirsiniz:
+                    </p>
+                    <ul className="mt-2 space-y-1.5 text-slate-700">
+                      <li>• <strong>Mod &amp; Gerçek Model Adı:</strong> İsteğin gerçekten Canlı API'ye mi yoksa Simülatöre mi gittiği ve API'nin döndürdüğü tam model kimliği.</li>
+                      <li>• <strong>Tam Çözücü İstemi (Exact Solver Prompt):</strong> Modele gönderilen sistem ve kullanıcı mesajının tek bir harfi bile değiştirilmemiş tam metni.</li>
+                      <li>• <strong>Token &amp; Gecikme Telemetrisi:</strong> Her aday için milisaniye cinsinden API yanıt süresi (<code>Süre ms</code>), girdi token'ı (<code>Prompt Tokens</code>), çıktı token'ı (<code>Output Tokens</code>) ve akıl yürütme modelleri için içsel düşünme token'ı (<code>Reasoning Tokens</code>).</li>
+                      <li>• <strong>Ham Yanıtlar:</strong> Hem Çözücü LLM'in hem de Yargıç LLM'in döndürdüğü ham JSON/metin çıktıları.</li>
+                    </ul>
+                  </div>
                 </div>
               )}
             </div>
 
-            <div className="flex justify-end border-t border-slate-100 bg-slate-50 px-6 py-3">
-              <button onClick={onClose} className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">Kapat</button>
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-3">
+              <span className="text-[11px] text-slate-500">
+                İpucu: Üstteki oyun butonlarından Sudoku, Amiral Battı ve Zebra kılavuzları arasında geçiş yapabilirsiniz.
+              </span>
+              <button onClick={onClose} className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+                Anladım, Kapat
+              </button>
             </div>
           </div>
         </div>

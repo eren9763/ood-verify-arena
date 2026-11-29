@@ -22,6 +22,7 @@ import ZebraRingView, { ZebraHouseState } from "@/components/ZebraRingView";
 import JudgeInspector from "@/components/JudgeInspector";
 import ModelConfigModal from "@/components/ModelConfigModal";
 import LeaderboardView from "@/components/LeaderboardView";
+import GuideModal from "@/components/GuideModal";
 import {
   BatchEvaluateResponse,
   BenchmarkRunRecord,
@@ -111,6 +112,7 @@ export default function OODVerifyArenaDashboard() {
 
   // Multi-provider configuration & localStorage API Keys Vault
   const [isConfigModalOpen, setIsConfigModalOpen] = useState<boolean>(false);
+  const [isGuideModalOpen, setIsGuideModalOpen] = useState<boolean>(false);
   const [vault, setVault] = useState<ProviderKeysVault>({
     openai: "",
     anthropic: "",
@@ -780,6 +782,13 @@ export default function OODVerifyArenaDashboard() {
                   Frontier
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => setIsGuideModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-indigo-300 transition hover:border-indigo-400 hover:text-white"
+              >
+                <span>📖 Detaylı Rehber</span>
+              </button>
             </div>
           </div>
         </div>
@@ -911,6 +920,14 @@ export default function OODVerifyArenaDashboard() {
         vault={vault}
         onChangeVault={handleUpdateVault}
         apiBaseUrl={API_BASE}
+      />
+
+      <GuideModal
+        isOpen={isGuideModalOpen}
+        onClose={() => setIsGuideModalOpen(false)}
+        initialGame={activeGame}
+        activeVariant={activeVariant}
+        difficultyTier={difficultyTier}
       />
     </div>
   );
