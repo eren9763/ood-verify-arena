@@ -68,23 +68,27 @@ Open `http://localhost:3000` in your browser.
 
 Use the CLI for paper results, not the dashboard. **Simulated mode is a UI demo only:** its candidates and judge scores are hand-written and must never be reported as results.
 
+Put API keys in `backend/.env` (git-ignored), e.g. `OPENROUTER_API_KEY=...`. The script reads it and never prints the key.
+
 ```bash
 cd ood-verify-arena/backend
-export OPENROUTER_API_KEY=...   # or OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY
 
-# Self-verification: the solver model is also the judge and writes the SymVerify code
-python run_experiment.py --game sudoku --seeds 0-19 \
-    --solver-provider opensource --solver-model qwen/qwen-2.5-7b-instruct \
-    --out results/experiments/sudoku_qwen7b_self.jsonl
+# Self-verification: the solver model is also the judge and writes the SymVerify code.
+# Output goes to results/experiments/<game>/<tier>/<model>.jsonl (one file per model).
+python run_experiment.py --game sudoku --tier tier1_standard --seeds 0-19 --n 4 --budget-usd 1.0 \
+    --solver-provider opensource --solver-model qwen/qwen3.5-9b --min-max-tokens 16384
 
 # Cross-verification: add a different judge
-python run_experiment.py --game sudoku --seeds 0-19 \
-    --solver-provider opensource --solver-model qwen/qwen-2.5-7b-instruct \
-    --judge-provider opensource --judge-model meta-llama/llama-3.1-70b-instruct \
-    --out results/experiments/sudoku_qwen7b_llama70b.jsonl
+python run_experiment.py --game sudoku --tier tier1_6x6 --seeds 0-19 --n 4 \
+    --solver-provider opensource --solver-model openai/gpt-6-luna \
+    --judge-provider opensource --judge-model anthropic/claude-haiku-5.5
 
-python analyze_results.py "results/experiments/*.jsonl" --csv results/summary.csv
+python analyze_results.py "results/experiments/sudoku/*/*.jsonl" --csv results/summary.csv
 ```
+
+- `--tier tier1_6x6` (Sudoku only) puts every variant on a 6x6 board, for models that solve 4x4 perfectly.
+- `--reasoning-effort` (default `low`) sets the same OpenRouter thinking level for every model and call. `--min-max-tokens` (default 8192) keeps long thinking from cutting off the answer.
+- `--budget-usd` stops starting new puzzles once the run has spent that much on the OpenRouter key.
 
 - Every candidate is saved (one JSON line per puzzle). Re-running a command resumes where it stopped.
 - **API errors** are retried twice, then left out of all metrics and reported as error rates. An unreadable model answer counts as wrong.

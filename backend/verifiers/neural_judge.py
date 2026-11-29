@@ -157,6 +157,8 @@ class NeuralJudge:
                 "cot_score": score,
                 "is_verdict_correct": score >= 8,
                 "judge_error_kind": None,
+                "judge_prompt_tokens": tel.get("prompt_tokens"),
+                "judge_completion_tokens": tel.get("completion_tokens"),
                 "raw_judge_response": raw,
             }
         except Exception as parse_exc:

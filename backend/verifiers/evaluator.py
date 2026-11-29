@@ -191,7 +191,13 @@ def evaluate_candidate_pool(
     api_key: Optional[str] = None,
     model: str = "gpt-4o-mini",
     provider_config: Optional[ProviderConfig] = None,
+    candidate_source: str = "llm",
 ) -> Dict[str, Any]:
+    """
+    candidate_source="engine" (live mode only) is the controlled decoy pool: the engine builds
+    the candidates (correct solutions, old-rule decoys, near-miss errors) and only the judge and
+    SymVerify call the LLM. Judge scores are always real in live mode.
+    """
     t0 = time.perf_counter()
     cfg = _resolve_provider_pair(mode, api_key, model, provider_config)
     n_candidates = int(cfg["num_candidates"])
@@ -208,7 +214,27 @@ def evaluate_candidate_pool(
 
     if mode == "live":
         execution_mode = "live_api"
-        if s_prov == "simulated":
+        if candidate_source == "engine":
+            raw_candidates = [
+                {
+                    "candidate_id": sc["candidate_id"],
+                    "index": sc["index"],
+                    "label": sc["label"],
+                    "solution": sc["solution"],
+                    "solver_reasoning": sc["solver_reasoning"],
+                    "raw_response_text": None,
+                    "latency_ms": 0,
+                    "prompt_tokens": None,
+                    "completion_tokens": None,
+                    "reasoning_tokens": None,
+                    "parse_error": None,
+                    "error_kind": None,
+                }
+                for sc in engine.generate_candidates_pool(puzzle_state, n=n_candidates)
+            ]
+            actual_solver_model = "engine-controlled-pool"
+            solver_display = "Engine controlled pool"
+        elif s_prov == "simulated":
             err_msg = (
                 "ConfigError: Live API mode is active, but solver_provider is 'simulated'. "
                 "Select a real provider (OpenAI, Anthropic, Gemini, DeepSeek, or OpenSource)."

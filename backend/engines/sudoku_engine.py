@@ -28,7 +28,12 @@ class SudokuEngine(BaseEngine):
     """
 
     GREEK_4 = ["Ψ", "Δ", "Ω", "Φ"]
+    GREEK_6 = ["Ψ", "Δ", "Ω", "Φ", "Σ", "Λ"]
     GREEK_9 = ["Ψ", "Δ", "Ω", "Φ", "Σ", "Λ", "Π", "Θ", "Ξ"]
+
+    # tier1_6x6 (Sudoku only): every variant on a 6x6 board with 2x3 boxes, so models that
+    # solve 4x4 perfectly still have room to fail. B_ic gets fewer clues than A.
+    VALID_TIERS = BaseEngine.VALID_TIERS + ("tier1_6x6",)
 
     def _get_grid_config(
         self, variant: str, difficulty_tier: str
@@ -37,6 +42,11 @@ class SudokuEngine(BaseEngine):
             if variant == "C1_isomorphic":
                 return 9, 3, 3, list(self.GREEK_9)
             return 9, 3, 3, [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+        if difficulty_tier == "tier1_6x6":
+            if variant == "C1_isomorphic":
+                return 6, 2, 3, list(self.GREEK_6)
+            return 6, 2, 3, [1, 2, 3, 4, 5, 6]
 
         if variant == "B_ic":
             return 6, 2, 3, [1, 2, 3, 4, 5, 6]
@@ -241,6 +251,45 @@ class SudokuEngine(BaseEngine):
             return board
         return None
 
+    def _tier1_6x6_meta(self, variant: str) -> Dict[str, Any]:
+        base_rules = (
+            "Fill the 6x6 grid with numbers 1 through 6 so that every row, every column, "
+            "and every 2x3 box (2 rows by 3 columns) contains each number 1-6 exactly once."
+        )
+        return {
+            "A_standard": {
+                "title": "6x6 Standard Sudoku",
+                "variant_label": "6x6 Tier • Version A (Standard Baseline)",
+                "rules_text": base_rules,
+                "mechanic_shift_summary": None,
+            },
+            "B_ic": {
+                "title": "6x6 Sparse Sudoku",
+                "variant_label": "6x6 Tier • Version B (IC - Fewer Clues)",
+                "rules_text": base_rules,
+                "mechanic_shift_summary": "Increased complexity: same rules, fewer initial clues.",
+            },
+            "C1_isomorphic": {
+                "title": "6x6 Greek-Symbol Isomorphic Sudoku",
+                "variant_label": "6x6 Tier • Version C1 (UE - Lexical Representation Shift)",
+                "rules_text": (
+                    "Fill the 6x6 grid using the six Greek symbols Ψ, Δ, Ω, Φ, Σ, and Λ so that every row, "
+                    "every column, and every 2x3 box (2 rows by 3 columns) contains each symbol exactly once."
+                ),
+                "mechanic_shift_summary": "Isomorphic symbol bijection: {1->Ψ, 2->Δ, 3->Ω, 4->Φ, 5->Σ, 6->Λ}.",
+            },
+            "C2_mechanic": {
+                "title": "6x6 Forbidden-Adjacency OOD Sudoku",
+                "variant_label": "6x6 Tier • Version C2 (UE - Rule Mechanics Shift)",
+                "rules_text": (
+                    base_rules + " NEW MECHANIC SHIFT (FORBIDDEN HORIZONTAL ADJACENCY): "
+                    "Orthogonally adjacent cells in the SAME ROW cannot contain the numbers 1 and 2 "
+                    "next to each other (a 1 directly left or right of a 2 is strictly forbidden)."
+                ),
+                "mechanic_shift_summary": "Rule Shift: Numbers 1 and 2 CANNOT be horizontally adjacent in any row.",
+            },
+        }[variant]
+
     def generate_puzzle(
         self,
         variant: str = "A_standard",
@@ -307,7 +356,15 @@ class SudokuEngine(BaseEngine):
             all_coords = [(r, c) for r in range(size) for c in range(size)]
             rng.shuffle(all_coords)
 
-            if variant == "A_standard":
+            if difficulty_tier == "tier1_6x6":
+                # Same clue count for A, C1 and C2 so only the rule/symbols differ; B has fewer.
+                num_clues = {
+                    "A_standard": 14,
+                    "B_ic": 10,
+                    "C1_isomorphic": 14,
+                    "C2_mechanic": 14,
+                }[variant]
+            elif variant == "A_standard":
                 num_clues = rng.randint(6, 8)
             elif variant == "B_ic":
                 num_clues = rng.randint(12, 14)
@@ -392,6 +449,8 @@ class SudokuEngine(BaseEngine):
                     "mechanic_shift_summary": "Rule Shift: Numbers 1 and 2 CANNOT be horizontally adjacent in any row.",
                 },
             }[variant]
+            if difficulty_tier == "tier1_6x6":
+                variant_meta = self._tier1_6x6_meta(variant)
 
         return {
             "game": "sudoku",

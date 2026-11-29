@@ -377,6 +377,15 @@ class MultiProviderLLMRouter:
     Never logs or persists API keys.
     """
 
+    # Experiment-wide settings, set once by run_experiment.py (the dashboard leaves them off).
+    # OpenRouter's unified `reasoning` parameter, e.g. {"effort": "low"}, sent with every
+    # OpenRouter request so all models think at the same level.
+    openrouter_reasoning: Optional[Dict[str, Any]] = None
+    # Lower bound for max_tokens so a model's thinking does not cut off its JSON answer.
+    min_max_tokens: int = 0
+    # Providers bill a request even if we stop waiting, so give slow thinking models time.
+    request_timeout_s: float = 90.0
+
     def resolve_api_key(self, provider: str, explicit_key: Optional[str]) -> Optional[str]:
         if explicit_key and explicit_key.strip():
             return explicit_key.strip()
@@ -528,6 +537,8 @@ class MultiProviderLLMRouter:
         effective_key = api_key or ("ollama-local" if is_local else None)
         if not effective_key:
             raise ValueError(f"Missing API key for provider '{provider}' ({model}).")
+        max_tokens = max(max_tokens, self.min_max_tokens)
+        reasoning = self.openrouter_reasoning if "openrouter.ai" in base_url else None
 
         is_reasoning = _is_reasoning_model(model)
         is_openai_reasoning = provider == "openai" and (
@@ -536,7 +547,7 @@ class MultiProviderLLMRouter:
         )
 
         if OpenAI is not None:
-            client = OpenAI(api_key=effective_key, base_url=base_url, timeout=90.0)
+            client = OpenAI(api_key=effective_key, base_url=base_url, timeout=self.request_timeout_s)
             kwargs: Dict[str, Any] = {
                 "model": model,
                 "messages": [
@@ -553,6 +564,8 @@ class MultiProviderLLMRouter:
                 kwargs["temperature"] = temperature
                 if json_mode and provider == "openai":
                     kwargs["response_format"] = {"type": "json_object"}
+            if reasoning:
+                kwargs["extra_body"] = {"reasoning": reasoning}
 
             try:
                 resp = client.chat.completions.create(**kwargs)
@@ -580,6 +593,8 @@ class MultiProviderLLMRouter:
                             retry_kwargs["max_completion_tokens"] = capped_budget
                         else:
                             retry_kwargs["max_tokens"] = capped_budget
+                    if reasoning:
+                        retry_kwargs["extra_body"] = {"reasoning": reasoning}
                     resp = client.chat.completions.create(**retry_kwargs)
                     return self._extract_openai_sdk_telemetry(resp, model)
                 raise
@@ -603,8 +618,10 @@ class MultiProviderLLMRouter:
             payload["max_tokens"] = max_tokens
         if not is_reasoning:
             payload["temperature"] = temperature
+        if reasoning:
+            payload["reasoning"] = reasoning
 
-        with httpx.Client(timeout=90.0) as client:
+        with httpx.Client(timeout=self.request_timeout_s) as client:
             r = client.post(url, headers=headers, json=payload)
             if r.status_code == 400 and ("temperature" in r.text or "max_tokens" in r.text or "max_completion_tokens" in r.text):
                 payload.pop("temperature", None)
@@ -650,7 +667,7 @@ class MultiProviderLLMRouter:
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
-        with httpx.Client(timeout=90.0) as client:
+        with httpx.Client(timeout=self.request_timeout_s) as client:
             r = client.post(url, headers=headers, json=payload)
             if r.status_code >= 400:
                 raise RuntimeError(f"Anthropic API error ({r.status_code}): {r.text[:240]}")
@@ -692,7 +709,7 @@ class MultiProviderLLMRouter:
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": generation_config,
         }
-        with httpx.Client(timeout=90.0) as client:
+        with httpx.Client(timeout=self.request_timeout_s) as client:
             r = client.post(url, params={"key": api_key}, json=payload)
             if r.status_code >= 400:
                 raise RuntimeError(f"Gemini API error ({r.status_code}): {r.text[:240]}")

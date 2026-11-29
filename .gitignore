@@ -31,3 +31,6 @@ frontend/.env.local
 .DS_Store
 Thumbs.db
 *.log
+
+# Smoke tests and probes (not results)
+backend/results/experiments/smoke/
