@@ -29,6 +29,10 @@ jobs:
           HF_USERNAME: ${{ secrets.HF_USERNAME }}
           HF_SPACE_NAME: ${{ secrets.HF_SPACE_NAME }}
         run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_USERNAME" ] || [ -z "$HF_SPACE_NAME" ]; then
+            echo "::warning::Hugging Face Secrets (HF_TOKEN, HF_USERNAME, HF_SPACE_NAME) henüz bu yeni GitHub deposuna tanımlanmadığı için HF Space dağıtımı atlandı. Settings -> Secrets and variables -> Actions menüsünden 3 anahtarı ekledikten sonra Actions sekmesinden 'Run workflow' diyebilirsiniz."
+            exit 0
+          fi
           cd /tmp/hf-space
           git init
           git config user.name "GitHub Actions CI/CD"
@@ -36,4 +40,4 @@ jobs:
           git checkout -b main
           git add .
           git commit -m "Deploy OOD-Verify Arena backend from commit ${{ github.sha }}"
-          git push --force https://${HF_USERNAME}:${HF_TOKEN}@huggingface.co/spaces/${HF_USERNAME}/${HF_SPACE_NAME} main
+          git push --force "https://${HF_USERNAME}:${HF_TOKEN}@huggingface.co/spaces/${HF_USERNAME}/${HF_SPACE_NAME}" main
