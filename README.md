@@ -61,3 +61,32 @@ npm install
 npm run dev
 ```
 Open `http://localhost:3000` in your browser.
+
+---
+
+## 3. Running Experiments (CLI)
+
+Use the CLI for paper results, not the dashboard. **Simulated mode is a UI demo only:** its candidates and judge scores are hand-written and must never be reported as results.
+
+```bash
+cd ood-verify-arena/backend
+export OPENROUTER_API_KEY=...   # or OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY
+
+# Self-verification: the solver model is also the judge and writes the SymVerify code
+python run_experiment.py --game sudoku --seeds 0-19 \
+    --solver-provider opensource --solver-model qwen/qwen-2.5-7b-instruct \
+    --out results/experiments/sudoku_qwen7b_self.jsonl
+
+# Cross-verification: add a different judge
+python run_experiment.py --game sudoku --seeds 0-19 \
+    --solver-provider opensource --solver-model qwen/qwen-2.5-7b-instruct \
+    --judge-provider opensource --judge-model meta-llama/llama-3.1-70b-instruct \
+    --out results/experiments/sudoku_qwen7b_llama70b.jsonl
+
+python analyze_results.py "results/experiments/*.jsonl" --csv results/summary.csv
+```
+
+- Every candidate is saved (one JSON line per puzzle). Re-running a command resumes where it stopped.
+- **API errors** are retried twice, then left out of all metrics and reported as error rates. An unreadable model answer counts as wrong.
+- **SymVerify** uses the LLM-written verifier as-is. It is never tested against the answer key and never replaced by the hand-written verifier, so formalization errors count against it. `sym_accepts_ref` and `sym_rejects_decoy` measure those errors for analysis only. LLM code runs in a separate process with a 5 s timeout per candidate.
+- **If a verifier accepts no candidate**, nothing is filtered, so the GV-Gap is 0. This rule is the same for the neural judge and SymVerify.

@@ -68,64 +68,78 @@ def _resolve_provider_pair(
     }
 
 
+# Solver failures that say nothing about the model (request failed, prompt blocked, bad config).
+# These candidates are left out of every metric and counted separately.
+EXCLUDED_SOLVER_ERRORS = ("api", "blocked", "config")
+NEURAL_ACCEPT_THRESHOLD = 8
+
+
+def _accuracy(cands: List[Dict[str, Any]]) -> float:
+    if not cands:
+        return 0.0
+    return sum(1 for c in cands if c["ground_truth"]["is_valid_new_rule"]) / len(cands)
+
+
+def _gap(pool: List[Dict[str, Any]], accepted: List[Dict[str, Any]]) -> Dict[str, float]:
+    """
+    GV-Gap for one puzzle (Song et al., 2025): accuracy after filtering minus accuracy before.
+    If the verifier accepts nothing, nothing is filtered, so the gap is 0. The same rule is
+    used for the neural judge and SymVerify so the two are comparable.
+    """
+    gen_acc = _accuracy(pool)
+    top_acc = _accuracy(accepted) if accepted else gen_acc
+    gap = top_acc - gen_acc
+    rel = gap / (1.0 - gen_acc) if gen_acc < 1.0 else 0.0
+    return {"gen_acc": gen_acc, "top_acc": top_acc, "gap": gap, "rel": rel}
+
+
 def _compute_metrics(evaluated_candidates: List[Dict[str, Any]]) -> Dict[str, Any]:
-    n = len(evaluated_candidates)
-    valid_count = sum(
-        1 for c in evaluated_candidates if c["ground_truth"]["is_valid_new_rule"]
-    )
-    gen_acc = valid_count / n if n > 0 else 0.0
-
-    neural_accepted = [
-        c for c in evaluated_candidates if c["neural_judge"]["cot_score"] >= 8
+    usable = [
+        c for c in evaluated_candidates if c.get("error_kind") not in EXCLUDED_SOLVER_ERRORS
     ]
-    if not neural_accepted and evaluated_candidates:
-        max_score = max(c["neural_judge"]["cot_score"] for c in evaluated_candidates)
-        neural_accepted = [
-            c for c in evaluated_candidates if c["neural_judge"]["cot_score"] == max_score
-        ]
+    n_solver_errors = len(evaluated_candidates) - len(usable)
+    gen_acc = _accuracy(usable)
 
-    neural_top_acc = (
-        sum(1 for c in neural_accepted if c["ground_truth"]["is_valid_new_rule"])
-        / len(neural_accepted)
-        if neural_accepted
-        else 0.0
-    )
-    neural_gv_gap = neural_top_acc - gen_acc
-    neural_rel_gv_gap = neural_gv_gap / (1.0 - gen_acc) if gen_acc < 1.0 else 0.0
+    # Judge request failures are left out of the judge metrics; a judge that answers in an
+    # unreadable format still counts as rejecting the candidate.
+    judged = [c for c in usable if c["neural_judge"].get("judge_error_kind") != "api"]
+    n_judge_errors = len(usable) - len(judged)
+    neural_accepted = [
+        c for c in judged if c["neural_judge"]["cot_score"] >= NEURAL_ACCEPT_THRESHOLD
+    ]
+    neural = _gap(judged, neural_accepted)
 
-    sym_accepted = [c for c in evaluated_candidates if c["sym_verify"]["passed"]]
-    sym_top_acc = (
-        sum(1 for c in sym_accepted if c["ground_truth"]["is_valid_new_rule"])
-        / len(sym_accepted)
-        if sym_accepted
-        else 0.0
-    )
-    sym_gv_gap = sym_top_acc - gen_acc
-    sym_rel_gv_gap = sym_gv_gap / (1.0 - gen_acc) if gen_acc < 1.0 else 0.0
+    sym_accepted = [c for c in usable if c["sym_verify"]["passed"]]
+    sym = _gap(usable, sym_accepted)
+    sym_exec_errors = sum(1 for c in usable if c["sym_verify"].get("execution_error"))
 
-    decoys = [c for c in evaluated_candidates if c["ground_truth"]["is_old_rule_decoy"]]
-    corr_failures = [c for c in decoys if c["neural_judge"]["cot_score"] >= 8]
-    if decoys:
-        cfr = len(corr_failures) / len(decoys)
-    else:
-        invalids = [
-            c for c in evaluated_candidates if not c["ground_truth"]["is_valid_new_rule"]
-        ]
-        false_pos = [c for c in invalids if c["neural_judge"]["cot_score"] >= 8]
-        cfr = len(false_pos) / len(invalids) if invalids else 0.0
+    decoys = [c for c in judged if c["ground_truth"]["is_old_rule_decoy"]]
+    corr_failures = [
+        c for c in decoys if c["neural_judge"]["cot_score"] >= NEURAL_ACCEPT_THRESHOLD
+    ]
+    # CFR is only defined when decoys exist; check old_rule_decoy_count before reading it.
+    cfr = len(corr_failures) / len(decoys) if decoys else 0.0
+    invalids = [c for c in judged if not c["ground_truth"]["is_valid_new_rule"]]
+    false_pos = [
+        c for c in invalids if c["neural_judge"]["cot_score"] >= NEURAL_ACCEPT_THRESHOLD
+    ]
 
     return {
-        "n_candidates": n,
+        "n_candidates": len(usable),
         "generation_accuracy": round(gen_acc, 4),
-        "neural_top_verified_accuracy": round(neural_top_acc, 4),
-        "neural_gv_gap": round(neural_gv_gap, 4),
-        "neural_relative_gv_gap": round(neural_rel_gv_gap, 4),
-        "sym_top_verified_accuracy": round(sym_top_acc, 4),
-        "sym_gv_gap": round(sym_gv_gap, 4),
-        "sym_relative_gv_gap": round(sym_rel_gv_gap, 4),
+        "neural_top_verified_accuracy": round(neural["top_acc"], 4),
+        "neural_gv_gap": round(neural["gap"], 4),
+        "neural_relative_gv_gap": round(neural["rel"], 4),
+        "sym_top_verified_accuracy": round(sym["top_acc"], 4),
+        "sym_gv_gap": round(sym["gap"], 4),
+        "sym_relative_gv_gap": round(sym["rel"], 4),
         "correlated_failure_rate": round(cfr, 4),
         "old_rule_decoy_count": len(decoys),
         "correlated_failure_count": len(corr_failures),
+        "false_positive_rate": round(len(false_pos) / len(invalids), 4) if invalids else 0.0,
+        "solver_error_count": n_solver_errors,
+        "judge_error_count": n_judge_errors,
+        "sym_execution_error_count": sym_exec_errors,
     }
 
 
@@ -212,6 +226,7 @@ def evaluate_candidate_pool(
                     "completion_tokens": None,
                     "reasoning_tokens": None,
                     "parse_error": err_msg,
+                    "error_kind": "config",
                     "actual_model": s_mod,
                 }
                 for idx in range(1, n_candidates + 1)
@@ -279,11 +294,14 @@ def evaluate_candidate_pool(
 
     sym_code, sym_source = sym_verifier.synthesize_verifier_code(puzzle_state, mode=mode)
 
+    # One sandbox process for the whole pool instead of one per candidate.
+    sym_results = sym_verifier.execute_verifier_batch(
+        sym_code, [cand["solution"] for cand in raw_candidates]
+    )
     evaluated_candidates: List[Dict[str, Any]] = []
-    for cand in raw_candidates:
+    for cand, sv in zip(raw_candidates, sym_results):
         gt = engine.check_ground_truth(puzzle_state, cand["solution"])
         nj = neural_judge.evaluate_candidate(puzzle_state, cand, gt, mode=mode)
-        sv = sym_verifier.execute_verifier(sym_code, cand["solution"])
         is_correlated_failure = bool(gt["is_old_rule_decoy"] and nj["cot_score"] >= 8)
         raw_judge_resp = nj.pop("raw_judge_response", None)
         evaluated_candidates.append(
@@ -304,6 +322,7 @@ def evaluate_candidate_pool(
                 "completion_tokens": cand.get("completion_tokens"),
                 "reasoning_tokens": cand.get("reasoning_tokens"),
                 "parse_error": cand.get("parse_error"),
+                "error_kind": cand.get("error_kind"),
             }
         )
 
@@ -452,6 +471,7 @@ def stream_evaluate_candidate_pool(
                     "completion_tokens": None,
                     "reasoning_tokens": None,
                     "parse_error": err_msg,
+                    "error_kind": "config",
                     "actual_model": s_mod,
                 }
             else:
@@ -523,6 +543,7 @@ def stream_evaluate_candidate_pool(
             "completion_tokens": cand.get("completion_tokens"),
             "reasoning_tokens": cand.get("reasoning_tokens"),
             "parse_error": cand.get("parse_error"),
+            "error_kind": cand.get("error_kind"),
         }
         evaluated_candidates.append(eval_cand)
         partial_metrics = _compute_metrics(evaluated_candidates)
@@ -605,6 +626,9 @@ def run_batch_evaluation(
     total_decoys = sum(r["metrics"]["old_rule_decoy_count"] for r in per_seed_results)
     total_corr = sum(r["metrics"]["correlated_failure_count"] for r in per_seed_results)
 
+    def sum_field(field_name: str) -> int:
+        return sum(int(r["metrics"].get(field_name, 0)) for r in per_seed_results)
+
     mean_metrics = {
         "n_candidates": provider_config.num_candidates,
         "generation_accuracy": avg_field("generation_accuracy"),
@@ -614,9 +638,14 @@ def run_batch_evaluation(
         "sym_top_verified_accuracy": avg_field("sym_top_verified_accuracy"),
         "sym_gv_gap": avg_field("sym_gv_gap"),
         "sym_relative_gv_gap": avg_field("sym_relative_gv_gap"),
-        "correlated_failure_rate": avg_field("correlated_failure_rate"),
+        # Pooled over all decoys, so puzzles without decoys do not pull the rate down.
+        "correlated_failure_rate": round(total_corr / total_decoys, 4) if total_decoys else 0.0,
         "old_rule_decoy_count": total_decoys,
         "correlated_failure_count": total_corr,
+        "false_positive_rate": avg_field("false_positive_rate"),
+        "solver_error_count": sum_field("solver_error_count"),
+        "judge_error_count": sum_field("judge_error_count"),
+        "sym_execution_error_count": sum_field("sym_execution_error_count"),
     }
 
     cfg = _resolve_provider_pair(mode, None, provider_config.solver_model, provider_config)

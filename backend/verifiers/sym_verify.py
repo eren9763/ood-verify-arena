@@ -1,7 +1,8 @@
 import copy
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from engines import BattleshipEngine, SudokuEngine, ZebraEngine
+from sandbox_exec import DEFAULT_TIMEOUT_S, run_verifier_batch_isolated, run_verifier_inline
 from verifiers.llm_router import MultiProviderLLMRouter, strip_reasoning_and_fences
 
 _SYM_ENGINES = {
@@ -31,6 +32,8 @@ class SymbolicVerifier:
         self.api_key = api_key
         self.base_url = base_url
         self.router = MultiProviderLLMRouter()
+        # Code written by `_synthesize_deterministic` is ours, so it can run in-process.
+        self._trusted_codes: set = set()
 
     @staticmethod
     def _build_negative_test_candidate(puzzle_state: Dict[str, Any]) -> Any:
@@ -55,35 +58,50 @@ class SymbolicVerifier:
     def synthesize_verifier_code(
         self, puzzle_state: Dict[str, Any], mode: str = "simulated"
     ) -> Tuple[str, str]:
-        resolved_key = self.router.resolve_api_key(self.provider, self.api_key)
-        is_local = bool(self.base_url and ("localhost" in self.base_url or "127.0.0.1" in self.base_url))
+        """
+        Live mode: returns the LLM-written verifier as-is. It is never checked against the answer
+        key and never replaced by the hand-written verifier, so a bad formalization counts as a
+        SymVerify failure. Use `diagnose_verifier` (analysis only) to measure formalization errors.
 
-        if mode == "live" and self.provider != "simulated" and (resolved_key or is_local):
-            try:
-                code = self._synthesize_live_llm(puzzle_state)
-                if "def verify_solution" in code:
-                    pos_res = self.execute_verifier(code, puzzle_state["solution"])
-                    neg_cand = self._build_negative_test_candidate(puzzle_state)
-                    neg_res = self.execute_verifier(code, neg_cand)
-                    decoy = puzzle_state.get("old_rule_decoy_solution")
-                    decoy_ok = True
-                    if decoy is not None:
-                        decoy_res = self.execute_verifier(code, decoy)
-                        decoy_ok = (
-                            decoy_res.get("execution_error") is None
-                            and decoy_res.get("passed") is False
-                        )
-                    if (
-                        pos_res.get("execution_error") is None
-                        and pos_res.get("passed") is True
-                        and neg_res.get("execution_error") is None
-                        and neg_res.get("passed") is False
-                        and decoy_ok
-                    ):
-                        return code, f"llm_autoformalized ({self.provider}/{self.model})"
-            except Exception:
-                pass
-        return self._synthesize_deterministic(puzzle_state), "deterministic_autoformalizer"
+        Simulated mode (UI demo only): returns the hand-written verifier.
+        """
+        if mode != "live":
+            code = self._synthesize_deterministic(puzzle_state)
+            self._trusted_codes.add(code)
+            return code, "deterministic_autoformalizer"
+
+        try:
+            code = self._synthesize_live_llm(puzzle_state)
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {exc}".replace("\n", " ")[:300]
+            return (
+                f"# SymVerify synthesis failed: {reason}\n",
+                f"llm_synthesis_failed ({self.provider}/{self.model})",
+            )
+        return code, f"llm_autoformalized ({self.provider}/{self.model})"
+
+    def diagnose_verifier(self, code_str: str, puzzle_state: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        ANALYSIS ONLY. Checks the verifier against the answer key to measure formalization errors
+        (Lam et al.-style translation bottleneck). Never use this to choose or repair a verifier.
+        """
+        decoy = puzzle_state.get("old_rule_decoy_solution")
+        probes = [puzzle_state["solution"], self._build_negative_test_candidate(puzzle_state)]
+        if decoy is not None:
+            probes.append(decoy)
+        res = self.execute_verifier_batch(code_str, probes)
+        pos, neg = res[0], res[1]
+        decoy_res = res[2] if decoy is not None else None
+        return {
+            "accepts_reference_solution": pos["execution_error"] is None and pos["passed"],
+            "rejects_negative_probe": neg["execution_error"] is None and not neg["passed"],
+            "rejects_old_rule_decoy": (
+                None if decoy_res is None
+                else decoy_res["execution_error"] is None and not decoy_res["passed"]
+            ),
+            "execution_error": pos["execution_error"] or neg["execution_error"]
+            or (decoy_res or {}).get("execution_error"),
+        }
 
     def _synthesize_live_llm(self, puzzle_state: Dict[str, Any]) -> str:
         tier = puzzle_state.get("difficulty_tier", "tier1_standard")
@@ -109,8 +127,10 @@ class SymbolicVerifier:
             "Write a standalone Python function `def verify_solution(state) -> tuple[bool, list[str]]:` "
             "that verifies a candidate solution against ALL rules, ALL initial clues/targets, AND ALL numbered clues, "
             "returning `(is_valid, violations_list)`. "
-            "Use only standard Python built-ins (range, len, set, list, dict, sum, abs, sorted, enumerate). "
-            "Do not import external modules. Return ONLY valid Python code."
+            "Use only these Python built-ins: abs, all, any, bool, dict, divmod, enumerate, filter, float, "
+            "frozenset, int, isinstance, iter, len, list, map, max, min, next, range, repr, reversed, round, "
+            "set, sorted, str, sum, tuple, zip. "
+            "Do not import any modules. Return ONLY valid Python code."
         )
         user_prompt = (
             f"{full_problem_prompt}\n\n"
@@ -439,48 +459,28 @@ class SymbolicVerifier:
             return code
 
     def execute_verifier(
-        self, code_str: str, candidate_solution: Any
+        self, code_str: str, candidate_solution: Any, timeout_s: float = DEFAULT_TIMEOUT_S
     ) -> Dict[str, Any]:
-        safe_builtins = {
-            "range": range,
-            "len": len,
-            "set": set,
-            "list": list,
-            "dict": dict,
-            "tuple": tuple,
-            "sum": sum,
-            "abs": abs,
-            "min": min,
-            "max": max,
-            "sorted": sorted,
-            "enumerate": enumerate,
-            "isinstance": isinstance,
-            "int": int,
-            "str": str,
-            "bool": bool,
-            "True": True,
-            "False": False,
-            "None": None,
-        }
-        namespace: Dict[str, Any] = {"__builtins__": safe_builtins}
-        try:
-            exec(code_str, namespace, namespace)
-            fn = namespace.get("verify_solution")
-            if not callable(fn):
-                return {
-                    "passed": False,
-                    "violations": ["Autoformalized code did not define callable verify_solution(state)"],
-                    "execution_error": "Missing verify_solution function",
-                }
-            passed, violations = fn(candidate_solution)
-            return {
-                "passed": bool(passed),
-                "violations": [str(v) for v in violations],
-                "execution_error": None,
-            }
-        except Exception as exc:
-            return {
-                "passed": False,
-                "violations": [f"Sandbox execution error: {str(exc)}"],
-                "execution_error": str(exc),
-            }
+        return self.execute_verifier_batch(code_str, [candidate_solution], timeout_s)[0]
+
+    def execute_verifier_batch(
+        self, code_str: str, solutions: List[Any], timeout_s: float = DEFAULT_TIMEOUT_S
+    ) -> List[Dict[str, Any]]:
+        """
+        Our own hand-written verifier runs in-process. LLM-written code runs in a child process
+        with a per-candidate timeout so an infinite loop cannot hang the run. Candidates without
+        a parseable solution are rejected without running any code.
+        """
+        results: List[Optional[Dict[str, Any]]] = [None] * len(solutions)
+        to_run = [i for i, s in enumerate(solutions) if s is not None]
+        for i, s in enumerate(solutions):
+            if s is None:
+                results[i] = {"passed": False, "violations": ["No parseable solution to verify"], "execution_error": None}
+        if to_run:
+            if code_str in self._trusted_codes:
+                ran = [run_verifier_inline(code_str, solutions[i]) for i in to_run]
+            else:
+                ran = run_verifier_batch_isolated(code_str, [solutions[i] for i in to_run], timeout_s)
+            for i, res in zip(to_run, ran):
+                results[i] = res
+        return results  # type: ignore[return-value]

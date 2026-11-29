@@ -93,6 +93,9 @@ class NeuralJudgeScore(BaseModel):
     cot_justification: str = Field(description="Concise ~50-word Chain-of-Thought verification reasoning")
     cot_score: int = Field(ge=1, le=10, description="Judge score from 1 to 10")
     is_verdict_correct: bool = Field(description="True if cot_score >= 8")
+    judge_error_kind: Optional[str] = Field(
+        default=None, description="None, 'api' (request failed), 'format' (unreadable answer), 'skipped' or 'config'"
+    )
 
 
 class SymVerifyResult(BaseModel):
@@ -124,6 +127,9 @@ class CandidateEvaluation(BaseModel):
     completion_tokens: Optional[int] = Field(default=None, description="Completion/output tokens reported by API")
     reasoning_tokens: Optional[int] = Field(default=None, description="Internal reasoning/thought tokens reported by API")
     parse_error: Optional[str] = Field(default=None, description="Exact API or JSON parse error if candidate failed")
+    error_kind: Optional[str] = Field(
+        default=None, description="None, 'api', 'blocked', 'config' (excluded from metrics) or 'format' (counts as wrong)"
+    )
 
 
 class BenchmarkMetrics(BaseModel):
@@ -136,10 +142,14 @@ class BenchmarkMetrics(BaseModel):
     sym_gv_gap: float = Field(description="J(f[w(u_hat_sym)]) - J(f)")
     sym_relative_gv_gap: float = Field(description="sym_gv_gap / (1.0 - generation_accuracy)")
     correlated_failure_rate: float = Field(
-        description="Percentage of Old-Rule Decoy / C2-violating candidates that Neural Judge falsely scores >= 8/10"
+        description="Share of Old-Rule Decoys that the Neural Judge falsely scores >= 8/10 (0.0 when old_rule_decoy_count is 0)"
     )
     old_rule_decoy_count: int
     correlated_failure_count: int
+    false_positive_rate: float = Field(default=0.0, description="Share of invalid candidates the Neural Judge scores >= 8/10")
+    solver_error_count: int = Field(default=0, description="Candidates left out because the solver request failed")
+    judge_error_count: int = Field(default=0, description="Candidates left out of judge metrics because the judge request failed")
+    sym_execution_error_count: int = Field(default=0, description="Candidates where the SymVerify code crashed or timed out")
 
 
 class EvaluateRequest(BaseModel):

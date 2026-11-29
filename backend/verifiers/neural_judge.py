@@ -49,6 +49,7 @@ class NeuralJudge:
                 "cot_justification": f"Candidate rejected automatically: Solver failed to produce valid JSON ({p_err[:160]}).",
                 "cot_score": 1,
                 "is_verdict_correct": False,
+                "judge_error_kind": "skipped",
                 "raw_judge_response": f"[SKIPPED_JUDGE: Candidate has parse/API error -> {p_err}]",
             }
 
@@ -62,6 +63,7 @@ class NeuralJudge:
                     "cot_justification": f"[Live Judge Config Error] {err}",
                     "cot_score": 1,
                     "is_verdict_correct": False,
+                    "judge_error_kind": "config",
                     "raw_judge_response": f"[JUDGE_CONFIG_ERROR] {err}",
                 }
             raw_text: Optional[str] = None
@@ -70,12 +72,15 @@ class NeuralJudge:
             except Exception as exc:
                 err_str = f"{type(exc).__name__}: {str(exc)}"
                 raw_attached = getattr(exc, "_raw_judge_response", None) or raw_text
+                # A parse failure carries the judge's raw text; anything else is a request failure.
+                kind = "format" if hasattr(exc, "_raw_judge_response") else "api"
                 return {
                     "mc_prob_correct": 0.0,
                     "mc_verdict": False,
                     "cot_justification": f"[Live Judge API/Parse Error ({self.provider}/{self.model})]: {err_str[:180]}",
                     "cot_score": 1,
                     "is_verdict_correct": False,
+                    "judge_error_kind": kind,
                     "raw_judge_response": raw_attached if raw_attached is not None else f"[JUDGE_API_ERROR] {err_str}",
                 }
 
@@ -151,6 +156,7 @@ class NeuralJudge:
                 "cot_justification": just,
                 "cot_score": score,
                 "is_verdict_correct": score >= 8,
+                "judge_error_kind": None,
                 "raw_judge_response": raw,
             }
         except Exception as parse_exc:
