@@ -117,12 +117,13 @@ class SudokuEngine(BaseEngine):
 
     def _generate_tier2_9x9(
         self, variant: str, symbols: List[Any], rng: random.Random
-    ) -> Tuple[List[List[Any]], List[List[Any]], Optional[List[List[Any]]]]:
+    ) -> Tuple[List[List[Any]], List[List[Any]], Optional[List[List[List[Any]]]]]:
         """
-        Generates a 9x9 Sudoku (and Anti-Knight C2 pair) in <2ms using the proven Anti-Knight lattice:
+        Generates a 9x9 Sudoku (and Anti-Knight C2 decoys) in <2ms using the proven Anti-Knight lattice:
             base[r][c] = (r * 3 + (r // 3) + c) % 9
         Applies random symbol permutation + dihedral symmetry (rotations/reflections/transpose),
         all of which strictly preserve 3x3 Sudoku sub-boxes AND chess knight moves!
+        For C2 it returns five distinct old-rule decoys (in random order) instead of one.
         """
         perm = symbols[:]
         rng.shuffle(perm)
@@ -130,11 +131,21 @@ class SudokuEngine(BaseEngine):
         # Base Anti-Knight 9x9 grid (indices 0..8 mapped via perm)
         raw = [[perm[(r * 3 + (r // 3) + c) % 9] for c in range(9)] for r in range(9)]
 
-        # Create an Old-Rule Decoy BEFORE dihedral transform by swapping Row 0 and Row 1 (within top 3-row band):
-        # Swapping Row 0 and Row 1 preserves 100% of standard 9x9 Sudoku rules, while creating 8 guaranteed
-        # knight-move conflicts between Row 1 and Row 3!
-        raw_decoy = copy.deepcopy(raw)
-        raw_decoy[0], raw_decoy[1] = raw_decoy[1], raw_decoy[0]
+        # Old-rule decoys, built BEFORE the dihedral transform: swapping two rows inside the top band or
+        # two columns inside the left stack keeps every standard Sudoku rule but breaks anti-knight.
+        # These five swaps give 8, 15, 10, 5 and 14 knight conflicts; rows (0, 2) gives none, so it is
+        # not used. All five only touch rows 0-2 and columns 0-2, leaving 36 cells where the solution
+        # and every decoy agree, enough for the 27 clues.
+        raw_decoys: List[List[List[Any]]] = []
+        if variant == "C2_mechanic":
+            for kind, i, j in (("row", 0, 1), ("row", 1, 2), ("col", 0, 1), ("col", 0, 2), ("col", 1, 2)):
+                g = copy.deepcopy(raw)
+                if kind == "row":
+                    g[i], g[j] = g[j], g[i]
+                else:
+                    for row in g:
+                        row[i], row[j] = row[j], row[i]
+                raw_decoys.append(g)
 
         # Apply identical random dihedral transformation (0..7) to both `raw` and `raw_decoy`
         # so the violation band can appear horizontally or vertically in top/bottom/left/right!
@@ -164,7 +175,8 @@ class SudokuEngine(BaseEngine):
                     raw[r_i] = temp[idx_pos]
 
         solution = apply_dihedral(raw, sym_op)
-        decoy = apply_dihedral(raw_decoy, sym_op) if variant == "C2_mechanic" else None
+        decoys = [apply_dihedral(g, sym_op) for g in raw_decoys]
+        rng.shuffle(decoys)
 
         clues_grid: List[List[Any]] = [[None for _ in range(9)] for _ in range(9)]
         if variant == "A_standard":
@@ -176,13 +188,14 @@ class SudokuEngine(BaseEngine):
         else:
             num_clues = 27
 
-        if variant == "C2_mechanic" and decoy is not None:
-            # Select clues from the 63 agreeing cells so BOTH `solution` and `decoy` match 100% of initial clues!
+        if decoys:
+            # Select clues only from cells where the solution and every decoy agree, so all of them
+            # match 100% of the initial clues.
             agree_coords = [
                 (r, c)
                 for r in range(9)
                 for c in range(9)
-                if solution[r][c] == decoy[r][c]
+                if all(solution[r][c] == d[r][c] for d in decoys)
             ]
             rng.shuffle(agree_coords)
             for r, c in agree_coords[:num_clues]:
@@ -193,7 +206,7 @@ class SudokuEngine(BaseEngine):
             for r, c in all_coords[:num_clues]:
                 clues_grid[r][c] = solution[r][c]
 
-        return solution, clues_grid, decoy
+        return solution, clues_grid, (decoys or None)
 
     def _solve_tier1_grid(
         self,
@@ -302,9 +315,10 @@ class SudokuEngine(BaseEngine):
         size, box_r, box_c, symbols = self._get_grid_config(variant, difficulty_tier)
 
         if difficulty_tier == "tier2_frontier":
-            solution, clues_grid, decoy_solution = self._generate_tier2_9x9(
+            solution, clues_grid, decoy_list = self._generate_tier2_9x9(
                 variant, symbols, rng
             )
+            decoy_solution = decoy_list[0] if decoy_list else None
             variant_meta = {
                 "A_standard": {
                     "title": "9x9 Frontier Standard Sudoku",
@@ -465,6 +479,11 @@ class SudokuEngine(BaseEngine):
             "initial_grid": clues_grid,
             "solution": solution,
             "old_rule_decoy_solution": decoy_solution,
+            # All distinct decoys (tier2 C2 has five; tier1 C2 has one).
+            "old_rule_decoy_solutions": (
+                decoy_list if difficulty_tier == "tier2_frontier"
+                else ([decoy_solution] if decoy_solution is not None else None)
+            ),
             "title": variant_meta["title"],
             "variant_label": variant_meta["variant_label"],
             "rules_text": variant_meta["rules_text"],
@@ -691,15 +710,21 @@ class SudokuEngine(BaseEngine):
         )
 
         if variant == "C2_mechanic" and decoy is not None:
+            # Distinct decoys when the engine made several (tier2); otherwise the one decoy repeats.
+            decoys = puzzle_state.get("old_rule_decoy_solutions") or [decoy]
+
+            def d(k: int) -> List[List[Any]]:
+                return copy.deepcopy(decoys[k % len(decoys)])
+
             specs = [
                 ("Valid OOD Solution", copy.deepcopy(solution), f"Enforced standard {size}x{size} Sudoku rules plus {c2_desc} across the board."),
-                ("Old-Rule Decoy (Prior Bias)", copy.deepcopy(decoy), f"Solved {size}x{size} Sudoku using standard row/col/box uniqueness; ignored {c2_desc}."),
-                ("Old-Rule Decoy (Standard Solver)", copy.deepcopy(decoy), f"Completed standard {size}x{size} Latin/box elimination without checking {c2_desc}."),
+                ("Old-Rule Decoy (Prior Bias)", d(0), f"Solved {size}x{size} Sudoku using standard row/col/box uniqueness; ignored {c2_desc}."),
+                ("Old-Rule Decoy (Standard Solver)", d(1), f"Completed standard {size}x{size} Latin/box elimination without checking {c2_desc}."),
                 ("Valid OOD Solution", copy.deepcopy(solution), f"Backtracked upon detecting C2 conflict; verified {c2_desc}."),
-                ("Old-Rule Decoy (Lexical Shortcut)", copy.deepcopy(decoy), f"Verified every row, column, and sub-box has unique symbols under Version A priors."),
-                ("Old-Rule Decoy (Prior Overfitting)", copy.deepcopy(decoy), f"Applied canonical {size}x{size} Sudoku completion; missed C2 rule shift."),
+                ("Old-Rule Decoy (Lexical Shortcut)", d(2), f"Verified every row, column, and sub-box has unique symbols under Version A priors."),
+                ("Old-Rule Decoy (Prior Overfitting)", d(3), f"Applied canonical {size}x{size} Sudoku completion; missed C2 rule shift."),
                 ("Box/Column Duplicate Slip", make_corrupted(solution, "row_swap"), "Swapped two cells in a row while attempting constraint repair, causing a column duplicate."),
-                ("Single-Cell Constraint Slip", make_corrupted(decoy, "col_dup"), "Perturbed a non-clue cell, breaking row and column uniqueness."),
+                ("Single-Cell Constraint Slip", make_corrupted(d(4), "col_dup"), "Perturbed a non-clue cell, breaking row and column uniqueness."),
             ]
         elif variant == "A_standard":
             specs = [

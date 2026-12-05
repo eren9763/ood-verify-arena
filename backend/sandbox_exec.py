@@ -71,16 +71,22 @@ def run_verifier_inline(code_str: str, candidate_solution: Any) -> Dict[str, Any
 
 def _batch_worker(code_str: str, conn: Any) -> None:
     fn, load_error = _load_function(code_str)
-    conn.send(("ready", load_error))
-    while True:
-        command, solution = conn.recv()
-        if command == "stop":
-            break
-        try:
-            conn.send(_call(fn, solution))
-        except Exception as exc:  # result not picklable
-            conn.send(_error(f"Sandbox worker error: {type(exc).__name__}: {exc}"))
-    conn.close()
+    try:
+        conn.send(("ready", load_error))
+        while True:
+            command, solution = conn.recv()
+            if command == "stop":
+                break
+            try:
+                conn.send(_call(fn, solution))
+            except (EOFError, OSError):
+                raise
+            except Exception as exc:  # result not picklable
+                conn.send(_error(f"Sandbox worker error: {type(exc).__name__}: {exc}"))
+    except (EOFError, OSError):
+        pass  # the parent closed the pipe (load error, timeout or done); exit quietly
+    finally:
+        conn.close()
 
 
 def _stop(proc: Any, conn: Any) -> None:
