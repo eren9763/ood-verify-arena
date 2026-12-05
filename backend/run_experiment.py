@@ -63,11 +63,13 @@ def openrouter_key_usage() -> Optional[float]:
     req = urllib.request.Request(
         "https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {key}"}
     )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return float(json.load(resp)["data"]["usage"])
-    except Exception:
-        return None
+    for attempt in range(3):  # the endpoint sometimes fails briefly when several runs start at once
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return float(json.load(resp)["data"]["usage"])
+        except Exception:
+            time.sleep(2 * (attempt + 1))
+    return None
 
 
 def parse_seeds(text: str) -> List[int]:
@@ -228,7 +230,7 @@ def main() -> None:
 
     start_usage = openrouter_key_usage() if args.budget_usd is not None else None
     if args.budget_usd is not None and start_usage is None:
-        raise SystemExit("--budget-usd needs OPENROUTER_API_KEY to read the key's spend.")
+        raise SystemExit("Could not read the OpenRouter key spend for --budget-usd (network error?). Try again.")
 
     lock = threading.Lock()
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
