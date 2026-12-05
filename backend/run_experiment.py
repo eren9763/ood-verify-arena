@@ -150,8 +150,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game", choices=list(ENGINES), default="sudoku")
     p.add_argument("--variants", default=",".join(ALL_VARIANTS), help="Comma-separated variants")
-    p.add_argument("--tier", choices=["tier1_standard", "tier1_6x6", "tier2_frontier"], default="tier1_standard",
-                   help="tier1_6x6 is Sudoku only")
+    p.add_argument("--tier", choices=["tier1_standard", "tier1_6x6", "tier2_frontier", "tier2_simple"], default="tier1_standard",
+                   help="tier1_6x6 and tier2_simple are Sudoku only")
     p.add_argument("--seeds", default="0-19", help="e.g. 0-19 or 0,3,5")
     p.add_argument("--solver-provider", choices=PROVIDERS, required=True)
     p.add_argument("--solver-model", required=True)
