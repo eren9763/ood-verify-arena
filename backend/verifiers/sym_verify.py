@@ -17,7 +17,7 @@ class SymbolicVerifier:
     Symbolic Verification (Autoformalization) Engine supporting Tier 1 & Tier 2 Frontier rules:
       - Sudoku: 4x4, 6x6, 9x9 + Tier 1 Forbidden {1,2} Row Adjacency + Tier 2 Anti-Knight
       - Battleship: 6x6 & 8x8 + Planar Diagonal Relay + Tier 2 Toroidal Wrap-Around Sea
-      - ZebraLogic: 4x3 & 6x5 + Circular Wrap, Diametric Opposite, and 2-Step CCW Geometry
+      - ZebraLogic: 4x3 & 6x5 + houses in a circle (House N and House 1 are neighbours)
     """
 
     def __init__(
@@ -413,10 +413,16 @@ class SymbolicVerifier:
             h1, h2, h3 = pos_of(p["attr1"], p["val1"]), pos_of(p["attr2"], p["val2"]), pos_of(p["attr3"], p["val3"])
             if h1 < 1 or not (h1 == h2 == h3):
                 violations.append(f"Clue {{cid}} violated: {{p['val1']}} (H{{h1}}), {{p['val2']}} (H{{h2}}), {{p['val3']}} (H{{h3}}) not in same house")
-        elif ctype == "imm_right":
+        elif ctype == "not_same_house":
+            h1, h2 = pos_of(p["attr1"], p["val1"]), pos_of(p["attr2"], p["val2"])
+            if h1 >= 1 and h1 == h2:
+                violations.append(f"Clue {{cid}} violated: {{p['val1']}} and {{p['val2']}} share House {{h1}}")
+        elif ctype in ("imm_right", "two_right"):
+            k = 1 if ctype == "imm_right" else 2
             hl, hr = pos_of(p["attr_left"], p["val_left"]), pos_of(p["attr_right"], p["val_right"])
-            if hl < 1 or hr - hl != 1:
-                violations.append(f"Clue {{cid}} violated: {{p['val_right']}} (H{{hr}}) not immediately right of {{p['val_left']}} (H{{hl}})")
+            ok = {"(hl - 1 + k) % num_houses + 1 == hr" if is_c2 else "hr - hl == k"}
+            if hl < 1 or hr < 1 or not ok:
+                violations.append(f"Clue {{cid}} violated: {{p['val_right']}} (H{{hr}}) not {{k}} right of {{p['val_left']}} (H{{hl}})")
         elif ctype == "left_of_somewhere":
             h_l, h_r = pos_of(p["attr_left"], p["val_left"]), pos_of(p["attr_right"], p["val_right"])
             if h_l < 1 or h_r < 1 or not (h_l < h_r):

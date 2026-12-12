@@ -9,7 +9,7 @@ class BaseEngine(ABC):
       - 4 variants: A_standard, B_ic, C1_isomorphic, C2_mechanic
       - 2 difficulty tiers:
           * tier1_standard (4x4 Sudoku / 6x6 Battleship / 4x3 ZebraLogic)
-          * tier2_frontier (9x9 Anti-Knight Sudoku / 8x8 Toroidal Battleship / 6x5 Hexagonal ZebraLogic)
+          * tier2_frontier (9x9 Anti-Knight Sudoku / 8x8 Toroidal Battleship / 6x5 Circular ZebraLogic)
     """
 
     VALID_VARIANTS = ("A_standard", "B_ic", "C1_isomorphic", "C2_mechanic")

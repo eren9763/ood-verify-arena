@@ -87,6 +87,8 @@ python analyze_results.py "results/experiments/sudoku/*/*.jsonl" --csv results/s
 ```
 
 - `--tier tier1_6x6` (Sudoku only) puts every variant on a 6x6 board, for models that solve 4x4 perfectly.
+- `--candidates engine` skips the solver: the engine builds a fixed pool of 8 candidates per puzzle (correct answers, old-rule decoys, near-miss errors) and the model only judges them and writes the SymVerify code.
+- Zebra `tier2_frontier` makes a new random 6-house x 5-attribute puzzle per seed, checked by an exact solver to have one solution (`engines/zebra_logic.py`). In C2 the houses stand in a circle; its decoys are the other solutions of the same clues read as a row.
 - `--reasoning-effort` (default `low`) sets the same OpenRouter thinking level for every model and call. `--min-max-tokens` (default 8192) keeps long thinking from cutting off the answer.
 - `--budget-usd` stops starting new puzzles once the run has spent that much on the OpenRouter key.
 
