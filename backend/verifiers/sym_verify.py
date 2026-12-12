@@ -304,29 +304,30 @@ class SymbolicVerifier:
 
     cell_to_ship = {{pt: idx for idx, comp in enumerate(ships) for pt in comp}}
 '''
-            if is_c2:
-                if is_toroidal:
-                    code += '''
-    # 3. Tier 2 C2 Mechanic Shift: Toroidal Wrap-Around Sea + Diagonal Relay
-    for c in range(size):
-        s_top, s_bot = cell_to_ship.get((0, c)), cell_to_ship.get((size - 1, c))
-        if s_top is not None and s_bot is not None and s_top != s_bot:
-            violations.append(f"C2 Toroidal Row Wrap Collision at (1,{c+1}) <-> ({size},{c+1})")
-    for r in range(size):
-        s_l, s_r = cell_to_ship.get((r, 0)), cell_to_ship.get((r, size - 1))
-        if s_l is not None and s_r is not None and s_l != s_r:
-            violations.append(f"C2 Toroidal Col Wrap Collision at ({r+1},1) <-> ({r+1},{size})")
-
-    diagonal_contacts = set()
+            if is_c2 and is_toroidal:
+                code += '''
+    # 3. Standard 8-Neighbor Isolation: Diagonal contacts strictly forbidden
     for (r, c), idx in cell_to_ship.items():
         for dr, dc in [(-1, -1), (-1, 1), (1, -1), (1, 1)]:
-            nr, nc = (r + dr) % size, (c + dc) % size
-            other = cell_to_ship.get((nr, nc))
-            if other is not None and other != idx:
-                diagonal_contacts.add(tuple(sorted([idx, other])))
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < size and 0 <= nc < size:
+                other = cell_to_ship.get((nr, nc))
+                if other is not None and other > idx:
+                    violations.append(f"Standard 8-neighbor violation between ({r+1},{c+1}) and ({nr+1},{nc+1})")
+
+    # 4. Tier 2 C2: wrap-around sea. Ship cells may not touch across the wrapped edges either.
+    for (r, c) in cell_to_ship:
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                if dr == 0 and dc == 0:
+                    continue
+                pr, pc = r + dr, c + dc
+                nr, nc = pr % size, pc % size
+                if (pr, pc) != (nr, nc) and (nr, nc) in cell_to_ship and (r, c) < (nr, nc):
+                    violations.append(f"C2 wrap-around contact between ({r+1},{c+1}) and ({nr+1},{nc+1})")
 '''
-                else:
-                    code += '''
+            elif is_c2:
+                code += '''
     # 3. Tier 1 C2 Mechanic Shift: Planar Diagonal Contact Allowed & Required
     diagonal_contacts = set()
     for (r, c), idx in cell_to_ship.items():
@@ -336,8 +337,6 @@ class SymbolicVerifier:
                 other = cell_to_ship.get((nr, nc))
                 if other is not None and other != idx:
                     diagonal_contacts.add(tuple(sorted([idx, other])))
-'''
-                code += '''
     for r in range(size):
         if sum(state[r]) == 0:
             violations.append(f"C2 Empty Row Violation at Row {r+1}")
