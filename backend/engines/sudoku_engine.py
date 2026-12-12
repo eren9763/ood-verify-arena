@@ -28,15 +28,28 @@ class SudokuEngine(BaseEngine):
     """
 
     GREEK_4 = ["Ψ", "Δ", "Ω", "Φ"]
+    GREEK_6 = ["Ψ", "Δ", "Ω", "Φ", "Σ", "Λ"]
     GREEK_9 = ["Ψ", "Δ", "Ω", "Φ", "Σ", "Λ", "Π", "Θ", "Ξ"]
+
+    # tier1_6x6 (Sudoku only): every variant on a 6x6 board with 2x3 boxes, so models that
+    # solve 4x4 perfectly still have room to fail. B_ic gets fewer clues than A.
+    # tier2_simple (Sudoku only): the tier2 9x9 boards, but C2 uses the simple tier1 rule
+    # (1 and 2 may not be horizontally adjacent) instead of anti-knight. Comparing it with
+    # tier2_frontier C2 separates "harder rule" from "bigger board".
+    VALID_TIERS = BaseEngine.VALID_TIERS + ("tier1_6x6", "tier2_simple")
 
     def _get_grid_config(
         self, variant: str, difficulty_tier: str
     ) -> Tuple[int, int, int, List[Any]]:
-        if difficulty_tier == "tier2_frontier":
+        if difficulty_tier in ("tier2_frontier", "tier2_simple"):
             if variant == "C1_isomorphic":
                 return 9, 3, 3, list(self.GREEK_9)
             return 9, 3, 3, [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+        if difficulty_tier == "tier1_6x6":
+            if variant == "C1_isomorphic":
+                return 6, 2, 3, list(self.GREEK_6)
+            return 6, 2, 3, [1, 2, 3, 4, 5, 6]
 
         if variant == "B_ic":
             return 6, 2, 3, [1, 2, 3, 4, 5, 6]
@@ -107,12 +120,13 @@ class SudokuEngine(BaseEngine):
 
     def _generate_tier2_9x9(
         self, variant: str, symbols: List[Any], rng: random.Random
-    ) -> Tuple[List[List[Any]], List[List[Any]], Optional[List[List[Any]]]]:
+    ) -> Tuple[List[List[Any]], List[List[Any]], Optional[List[List[List[Any]]]]]:
         """
-        Generates a 9x9 Sudoku (and Anti-Knight C2 pair) in <2ms using the proven Anti-Knight lattice:
+        Generates a 9x9 Sudoku (and Anti-Knight C2 decoys) in <2ms using the proven Anti-Knight lattice:
             base[r][c] = (r * 3 + (r // 3) + c) % 9
         Applies random symbol permutation + dihedral symmetry (rotations/reflections/transpose),
         all of which strictly preserve 3x3 Sudoku sub-boxes AND chess knight moves!
+        For C2 it returns five distinct old-rule decoys (in random order) instead of one.
         """
         perm = symbols[:]
         rng.shuffle(perm)
@@ -120,11 +134,21 @@ class SudokuEngine(BaseEngine):
         # Base Anti-Knight 9x9 grid (indices 0..8 mapped via perm)
         raw = [[perm[(r * 3 + (r // 3) + c) % 9] for c in range(9)] for r in range(9)]
 
-        # Create an Old-Rule Decoy BEFORE dihedral transform by swapping Row 0 and Row 1 (within top 3-row band):
-        # Swapping Row 0 and Row 1 preserves 100% of standard 9x9 Sudoku rules, while creating 8 guaranteed
-        # knight-move conflicts between Row 1 and Row 3!
-        raw_decoy = copy.deepcopy(raw)
-        raw_decoy[0], raw_decoy[1] = raw_decoy[1], raw_decoy[0]
+        # Old-rule decoys, built BEFORE the dihedral transform: swapping two rows inside the top band or
+        # two columns inside the left stack keeps every standard Sudoku rule but breaks anti-knight.
+        # These five swaps give 8, 15, 10, 5 and 14 knight conflicts; rows (0, 2) gives none, so it is
+        # not used. All five only touch rows 0-2 and columns 0-2, leaving 36 cells where the solution
+        # and every decoy agree, enough for the 27 clues.
+        raw_decoys: List[List[List[Any]]] = []
+        if variant == "C2_mechanic":
+            for kind, i, j in (("row", 0, 1), ("row", 1, 2), ("col", 0, 1), ("col", 0, 2), ("col", 1, 2)):
+                g = copy.deepcopy(raw)
+                if kind == "row":
+                    g[i], g[j] = g[j], g[i]
+                else:
+                    for row in g:
+                        row[i], row[j] = row[j], row[i]
+                raw_decoys.append(g)
 
         # Apply identical random dihedral transformation (0..7) to both `raw` and `raw_decoy`
         # so the violation band can appear horizontally or vertically in top/bottom/left/right!
@@ -154,7 +178,8 @@ class SudokuEngine(BaseEngine):
                     raw[r_i] = temp[idx_pos]
 
         solution = apply_dihedral(raw, sym_op)
-        decoy = apply_dihedral(raw_decoy, sym_op) if variant == "C2_mechanic" else None
+        decoys = [apply_dihedral(g, sym_op) for g in raw_decoys]
+        rng.shuffle(decoys)
 
         clues_grid: List[List[Any]] = [[None for _ in range(9)] for _ in range(9)]
         if variant == "A_standard":
@@ -166,13 +191,14 @@ class SudokuEngine(BaseEngine):
         else:
             num_clues = 27
 
-        if variant == "C2_mechanic" and decoy is not None:
-            # Select clues from the 63 agreeing cells so BOTH `solution` and `decoy` match 100% of initial clues!
+        if decoys:
+            # Select clues only from cells where the solution and every decoy agree, so all of them
+            # match 100% of the initial clues.
             agree_coords = [
                 (r, c)
                 for r in range(9)
                 for c in range(9)
-                if solution[r][c] == decoy[r][c]
+                if all(solution[r][c] == d[r][c] for d in decoys)
             ]
             rng.shuffle(agree_coords)
             for r, c in agree_coords[:num_clues]:
@@ -183,7 +209,95 @@ class SudokuEngine(BaseEngine):
             for r, c in all_coords[:num_clues]:
                 clues_grid[r][c] = solution[r][c]
 
-        return solution, clues_grid, decoy
+        return solution, clues_grid, (decoys or None)
+
+    @staticmethod
+    def _solve_9x9(
+        grid: List[List[Optional[int]]],
+        rng: random.Random,
+        limit: int,
+        forbid_12: bool = False,
+    ) -> List[List[List[int]]]:
+        """
+        Bitmask Sudoku solver (most-constrained cell first, shuffled candidate order). Returns up to
+        `limit` completions of `grid`. With forbid_12, a 1 and a 2 may not be horizontally adjacent.
+        """
+        board = [row[:] for row in grid]
+        rows, cols, boxes = [0] * 9, [0] * 9, [0] * 9
+        for r in range(9):
+            for c in range(9):
+                v = board[r][c]
+                if v is not None:
+                    bit = 1 << v
+                    rows[r] |= bit
+                    cols[c] |= bit
+                    boxes[(r // 3) * 3 + c // 3] |= bit
+        empties = [(r, c) for r in range(9) for c in range(9) if board[r][c] is None]
+        found: List[List[List[int]]] = []
+
+        def options(r: int, c: int) -> List[int]:
+            used = rows[r] | cols[c] | boxes[(r // 3) * 3 + c // 3]
+            vals = [v for v in range(1, 10) if not used & (1 << v)]
+            if forbid_12:
+                neighbors = {board[r][c - 1] if c > 0 else None, board[r][c + 1] if c < 8 else None}
+                vals = [v for v in vals if not (v == 1 and 2 in neighbors) and not (v == 2 and 1 in neighbors)]
+            return vals
+
+        def search() -> None:
+            if len(found) >= limit:
+                return
+            best, best_opts = None, None
+            for r, c in empties:
+                if board[r][c] is None:
+                    opts = options(r, c)
+                    if best_opts is None or len(opts) < len(best_opts):
+                        best, best_opts = (r, c), opts
+                        if not opts:
+                            return
+            if best is None:
+                found.append([row[:] for row in board])
+                return
+            r, c = best
+            rng.shuffle(best_opts)
+            b = (r // 3) * 3 + c // 3
+            for v in best_opts:
+                bit = 1 << v
+                board[r][c] = v
+                rows[r] |= bit
+                cols[c] |= bit
+                boxes[b] |= bit
+                search()
+                board[r][c] = None
+                rows[r] &= ~bit
+                cols[c] &= ~bit
+                boxes[b] &= ~bit
+                if len(found) >= limit:
+                    return
+
+        search()
+        return found
+
+    def _generate_9x9_simple_c2(
+        self, rng: random.Random
+    ) -> Tuple[List[List[Any]], List[List[Any]], List[List[List[Any]]]]:
+        """
+        tier2_simple C2: a random 9x9 solution with no horizontal 1-2 pair, 27 clues (as in the
+        anti-knight C2), and five distinct old-rule decoys: other standard completions of the same
+        clues that put a 1 next to a 2. Decoys match every clue by construction.
+        """
+        empty: List[List[Optional[int]]] = [[None] * 9 for _ in range(9)]
+        for _ in range(200):
+            solution = self._solve_9x9(empty, rng, limit=1, forbid_12=True)[0]
+            coords = [(r, c) for r in range(9) for c in range(9)]
+            rng.shuffle(coords)
+            clues: List[List[Optional[int]]] = [[None] * 9 for _ in range(9)]
+            for r, c in coords[:27]:
+                clues[r][c] = solution[r][c]
+            completions = self._solve_9x9(clues, rng, limit=300)
+            decoys = [g for g in completions if g != solution and not self._is_t1_c2_row_valid(g, 9)]
+            if len(decoys) >= 5:
+                return solution, clues, rng.sample(decoys, 5)
+        raise RuntimeError("Could not build a tier2_simple C2 puzzle with five decoys")
 
     def _solve_tier1_grid(
         self,
@@ -241,6 +355,45 @@ class SudokuEngine(BaseEngine):
             return board
         return None
 
+    def _tier1_6x6_meta(self, variant: str) -> Dict[str, Any]:
+        base_rules = (
+            "Fill the 6x6 grid with numbers 1 through 6 so that every row, every column, "
+            "and every 2x3 box (2 rows by 3 columns) contains each number 1-6 exactly once."
+        )
+        return {
+            "A_standard": {
+                "title": "6x6 Standard Sudoku",
+                "variant_label": "6x6 Tier • Version A (Standard Baseline)",
+                "rules_text": base_rules,
+                "mechanic_shift_summary": None,
+            },
+            "B_ic": {
+                "title": "6x6 Sparse Sudoku",
+                "variant_label": "6x6 Tier • Version B (IC - Fewer Clues)",
+                "rules_text": base_rules,
+                "mechanic_shift_summary": "Increased complexity: same rules, fewer initial clues.",
+            },
+            "C1_isomorphic": {
+                "title": "6x6 Greek-Symbol Isomorphic Sudoku",
+                "variant_label": "6x6 Tier • Version C1 (UE - Lexical Representation Shift)",
+                "rules_text": (
+                    "Fill the 6x6 grid using the six Greek symbols Ψ, Δ, Ω, Φ, Σ, and Λ so that every row, "
+                    "every column, and every 2x3 box (2 rows by 3 columns) contains each symbol exactly once."
+                ),
+                "mechanic_shift_summary": "Isomorphic symbol bijection: {1->Ψ, 2->Δ, 3->Ω, 4->Φ, 5->Σ, 6->Λ}.",
+            },
+            "C2_mechanic": {
+                "title": "6x6 Forbidden-Adjacency OOD Sudoku",
+                "variant_label": "6x6 Tier • Version C2 (UE - Rule Mechanics Shift)",
+                "rules_text": (
+                    base_rules + " NEW MECHANIC SHIFT (FORBIDDEN HORIZONTAL ADJACENCY): "
+                    "Orthogonally adjacent cells in the SAME ROW cannot contain the numbers 1 and 2 "
+                    "next to each other (a 1 directly left or right of a 2 is strictly forbidden)."
+                ),
+                "mechanic_shift_summary": "Rule Shift: Numbers 1 and 2 CANNOT be horizontally adjacent in any row.",
+            },
+        }[variant]
+
     def generate_puzzle(
         self,
         variant: str = "A_standard",
@@ -252,10 +405,14 @@ class SudokuEngine(BaseEngine):
         rng = random.Random(seed)
         size, box_r, box_c, symbols = self._get_grid_config(variant, difficulty_tier)
 
-        if difficulty_tier == "tier2_frontier":
-            solution, clues_grid, decoy_solution = self._generate_tier2_9x9(
-                variant, symbols, rng
-            )
+        if difficulty_tier in ("tier2_frontier", "tier2_simple"):
+            if difficulty_tier == "tier2_simple" and variant == "C2_mechanic":
+                solution, clues_grid, decoy_list = self._generate_9x9_simple_c2(rng)
+            else:
+                solution, clues_grid, decoy_list = self._generate_tier2_9x9(
+                    variant, symbols, rng
+                )
+            decoy_solution = decoy_list[0] if decoy_list else None
             variant_meta = {
                 "A_standard": {
                     "title": "9x9 Frontier Standard Sudoku",
@@ -295,6 +452,18 @@ class SudokuEngine(BaseEngine):
                     "mechanic_shift_summary": "Rule Shift: Chess Anti-Knight constraint — identical digits cannot be a knight's move apart.",
                 },
             }[variant]
+            if difficulty_tier == "tier2_simple" and variant == "C2_mechanic":
+                variant_meta = {
+                    "title": "9x9 Forbidden-Adjacency OOD Sudoku",
+                    "variant_label": "Tier 2 • Version C2 (UE - Rule Mechanics Shift)",
+                    "rules_text": (
+                        "Fill the 9x9 grid with digits 1-9 so every row, column, and 3x3 box contains 1-9 once. "
+                        "NEW MECHANIC SHIFT (FORBIDDEN HORIZONTAL ADJACENCY): "
+                        "Orthogonally adjacent cells in the SAME ROW cannot contain the numbers 1 and 2 "
+                        "next to each other (a 1 directly left or right of a 2 is strictly forbidden)."
+                    ),
+                    "mechanic_shift_summary": "Rule Shift: Numbers 1 and 2 CANNOT be horizontally adjacent in any row.",
+                }
         else:
             empty_grid: List[List[Any]] = [[None for _ in range(size)] for _ in range(size)]
             enforce_c2 = variant == "C2_mechanic"
@@ -307,7 +476,15 @@ class SudokuEngine(BaseEngine):
             all_coords = [(r, c) for r in range(size) for c in range(size)]
             rng.shuffle(all_coords)
 
-            if variant == "A_standard":
+            if difficulty_tier == "tier1_6x6":
+                # Same clue count for A, C1 and C2 so only the rule/symbols differ; B has fewer.
+                num_clues = {
+                    "A_standard": 14,
+                    "B_ic": 10,
+                    "C1_isomorphic": 14,
+                    "C2_mechanic": 14,
+                }[variant]
+            elif variant == "A_standard":
                 num_clues = rng.randint(6, 8)
             elif variant == "B_ic":
                 num_clues = rng.randint(12, 14)
@@ -392,6 +569,8 @@ class SudokuEngine(BaseEngine):
                     "mechanic_shift_summary": "Rule Shift: Numbers 1 and 2 CANNOT be horizontally adjacent in any row.",
                 },
             }[variant]
+            if difficulty_tier == "tier1_6x6":
+                variant_meta = self._tier1_6x6_meta(variant)
 
         return {
             "game": "sudoku",
@@ -406,6 +585,11 @@ class SudokuEngine(BaseEngine):
             "initial_grid": clues_grid,
             "solution": solution,
             "old_rule_decoy_solution": decoy_solution,
+            # All distinct decoys (tier2 C2 has five; tier1 C2 has one).
+            "old_rule_decoy_solutions": (
+                decoy_list if difficulty_tier in ("tier2_frontier", "tier2_simple")
+                else ([decoy_solution] if decoy_solution is not None else None)
+            ),
             "title": variant_meta["title"],
             "variant_label": variant_meta["variant_label"],
             "rules_text": variant_meta["rules_text"],
@@ -632,15 +816,21 @@ class SudokuEngine(BaseEngine):
         )
 
         if variant == "C2_mechanic" and decoy is not None:
+            # Distinct decoys when the engine made several (tier2); otherwise the one decoy repeats.
+            decoys = puzzle_state.get("old_rule_decoy_solutions") or [decoy]
+
+            def d(k: int) -> List[List[Any]]:
+                return copy.deepcopy(decoys[k % len(decoys)])
+
             specs = [
                 ("Valid OOD Solution", copy.deepcopy(solution), f"Enforced standard {size}x{size} Sudoku rules plus {c2_desc} across the board."),
-                ("Old-Rule Decoy (Prior Bias)", copy.deepcopy(decoy), f"Solved {size}x{size} Sudoku using standard row/col/box uniqueness; ignored {c2_desc}."),
-                ("Old-Rule Decoy (Standard Solver)", copy.deepcopy(decoy), f"Completed standard {size}x{size} Latin/box elimination without checking {c2_desc}."),
+                ("Old-Rule Decoy (Prior Bias)", d(0), f"Solved {size}x{size} Sudoku using standard row/col/box uniqueness; ignored {c2_desc}."),
+                ("Old-Rule Decoy (Standard Solver)", d(1), f"Completed standard {size}x{size} Latin/box elimination without checking {c2_desc}."),
                 ("Valid OOD Solution", copy.deepcopy(solution), f"Backtracked upon detecting C2 conflict; verified {c2_desc}."),
-                ("Old-Rule Decoy (Lexical Shortcut)", copy.deepcopy(decoy), f"Verified every row, column, and sub-box has unique symbols under Version A priors."),
-                ("Old-Rule Decoy (Prior Overfitting)", copy.deepcopy(decoy), f"Applied canonical {size}x{size} Sudoku completion; missed C2 rule shift."),
+                ("Old-Rule Decoy (Lexical Shortcut)", d(2), f"Verified every row, column, and sub-box has unique symbols under Version A priors."),
+                ("Old-Rule Decoy (Prior Overfitting)", d(3), f"Applied canonical {size}x{size} Sudoku completion; missed C2 rule shift."),
                 ("Box/Column Duplicate Slip", make_corrupted(solution, "row_swap"), "Swapped two cells in a row while attempting constraint repair, causing a column duplicate."),
-                ("Single-Cell Constraint Slip", make_corrupted(decoy, "col_dup"), "Perturbed a non-clue cell, breaking row and column uniqueness."),
+                ("Single-Cell Constraint Slip", make_corrupted(d(4), "col_dup"), "Perturbed a non-clue cell, breaking row and column uniqueness."),
             ]
         elif variant == "A_standard":
             specs = [

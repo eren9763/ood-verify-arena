@@ -19,11 +19,10 @@ class BattleshipEngine(BaseEngine):
           * C2_mechanic: Planar Diagonal Contact & Relay + Every Row >= 1
       - tier2_frontier (Frontier Hard):
           * Grid: 8x8, Fleet: [4, 3, 2, 2, 1, 1, 1] (14 segments)
-          * C2_mechanic (Toroidal Wrap-Around Sea + Diagonal Relay):
-              1) Toroidal wrap-around: Row 1 <-> Row 8 ((r +- 1) % 8) and Col 1 <-> Col 8 ((c +- 1) % 8).
-              2) Distinct ships CANNOT touch orthogonally even across wrapped edges!
-              3) Distinct ships CAN touch diagonally, and >= 1 pair MUST touch diagonally (including wrapped corners).
-              4) Every row (Rows 1..8) must contain >= 1 ship segment.
+          * C2_mechanic (wrap-around sea): Row 8 neighbours Row 1 and Column 8 neighbours Column 1.
+            Ships still may not touch, not even diagonally, and this also holds across the wrapped
+            edges. Old-rule decoys are other boards with the same counts that are valid on a flat
+            grid but have a contact across the wrapped edge.
     """
 
     TIER_SPECS = {
@@ -272,6 +271,150 @@ class BattleshipEngine(BaseEngine):
                         return cand, decoy
         raise RuntimeError(f"Failed to generate {size}x{size} C2 Battleship pair")
 
+    @staticmethod
+    def _wrap_contacts(grid: List[List[int]], size: int) -> List[Tuple[Tuple[int, int], Tuple[int, int]]]:
+        """Pairs of ship cells that touch (orthogonally or diagonally) only across a wrapped edge."""
+        pairs = set()
+        for r in range(size):
+            for c in range(size):
+                if grid[r][c] != 1:
+                    continue
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if dr == 0 and dc == 0:
+                            continue
+                        pr, pc = r + dr, c + dc
+                        nr, nc = pr % size, pc % size
+                        if (pr, pc) != (nr, nc) and grid[nr][nc] == 1:
+                            pairs.add(tuple(sorted([(r, c), (nr, nc)])))
+        return sorted(pairs)
+
+    @staticmethod
+    def _placements(size: int, length: int) -> List[Tuple[Tuple[int, int], ...]]:
+        out = []
+        for horiz in ((True,) if length == 1 else (True, False)):
+            for r in range(size if horiz else size - length + 1):
+                for c in range(size - length + 1 if horiz else size):
+                    out.append(tuple((r, c + k) if horiz else (r + k, c) for k in range(length)))
+        return out
+
+    def _solve_flat(
+        self,
+        size: int,
+        fleet: List[int],
+        row_t: List[int],
+        col_t: List[int],
+        rng: random.Random,
+        limit: int,
+    ) -> List[List[List[int]]]:
+        """Up to `limit` flat-grid boards (8-neighbour isolation) with these row and column counts."""
+        fleet = sorted(fleet, reverse=True)
+        plc = {}
+        for length in set(fleet):
+            lst = self._placements(size, length)
+            rng.shuffle(lst)
+            plc[length] = lst
+        rows, cols = [0] * size, [0] * size
+        blocked: Dict[Tuple[int, int], int] = {}
+        placed: List[Tuple[Tuple[int, int], ...]] = []
+        found: List[List[List[int]]] = []
+
+        def rec(i: int, start: int) -> bool:
+            if i == len(fleet):
+                if rows == row_t and cols == col_t:
+                    g = [[0] * size for _ in range(size)]
+                    for ship in placed:
+                        for r, c in ship:
+                            g[r][c] = 1
+                    found.append(g)
+                    return len(found) >= limit
+                return False
+            length = fleet[i]
+            lst = plc[length]
+            s0 = start if i > 0 and fleet[i - 1] == length else 0
+            for pi in range(s0, len(lst)):
+                cells = lst[pi]
+                if any(cell in blocked for cell in cells):
+                    continue
+                ok = True
+                for r, c in cells:
+                    rows[r] += 1
+                    cols[c] += 1
+                for r, c in cells:
+                    if rows[r] > row_t[r] or cols[c] > col_t[c]:
+                        ok = False
+                if ok:
+                    halo = {
+                        (r + dr, c + dc)
+                        for r, c in cells
+                        for dr in (-1, 0, 1)
+                        for dc in (-1, 0, 1)
+                        if 0 <= r + dr < size and 0 <= c + dc < size
+                    }
+                    for h in halo:
+                        blocked[h] = blocked.get(h, 0) + 1
+                    placed.append(cells)
+                    stop = rec(i + 1, pi + 1)
+                    placed.pop()
+                    for h in halo:
+                        blocked[h] -= 1
+                        if not blocked[h]:
+                            del blocked[h]
+                    if stop:
+                        for r, c in cells:
+                            rows[r] -= 1
+                            cols[c] -= 1
+                        return True
+                for r, c in cells:
+                    rows[r] -= 1
+                    cols[c] -= 1
+            return False
+
+        rec(0, 0)
+        return found
+
+    def _generate_t2_wrap(
+        self, size: int, fleet: List[int], rng: random.Random, n_decoys: int = 5
+    ) -> Tuple[List[List[int]], List[List[List[int]]]]:
+        """A board valid on the wrap-around sea, plus flat-grid boards with the same counts that touch across the wrap."""
+        for _ in range(200):
+            sol = self._generate_standard_board(size=size, fleet=fleet, rng=rng, forbid_toroidal_diag=True)
+            row_t = [sum(r) for r in sol]
+            col_t = [sum(sol[r][c] for r in range(size)) for c in range(size)]
+            boards = self._solve_flat(size, fleet, row_t, col_t, rng, limit=400)
+            decoys = [b for b in boards if b != sol and self._wrap_contacts(b, size)]
+            if len(decoys) >= n_decoys:
+                return sol, rng.sample(decoys, n_decoys)
+        raise RuntimeError("Could not generate wrap-around Battleship decoys")
+
+    def _near_misses(
+        self, puzzle_state: Dict[str, Any], base: List[List[int]], k: int, rng: random.Random
+    ) -> List[List[List[int]]]:
+        """
+        Plain errors close to `base` with the SAME row and column counts: flip the four corners of a
+        rectangle (two ship cells and two water cells). Wrong under both rules, fewest violations first.
+        """
+        size = puzzle_state["size"]
+        hints = puzzle_state["initial_hints"]
+        ships = [(r, c) for r in range(size) for c in range(size) if base[r][c] == 1 and hints[r][c] is None]
+        found: Dict[str, tuple] = {}
+        for _ in range(600):
+            (r1, c1), (r2, c2) = rng.sample(ships, 2)
+            if r1 == r2 or c1 == c2:
+                continue
+            if base[r1][c2] != 0 or base[r2][c1] != 0 or hints[r1][c2] is not None or hints[r2][c1] is not None:
+                continue
+            cand = copy.deepcopy(base)
+            cand[r1][c1], cand[r2][c2], cand[r1][c2], cand[r2][c1] = 0, 0, 1, 1
+            gt = self.check_ground_truth(puzzle_state, cand)
+            if gt["is_valid_new_rule"] or gt["is_valid_standard_rule"]:
+                continue
+            key = repr(cand)
+            if key not in found:
+                found[key] = (len(gt["violations"]), rng.random(), cand)
+        ranked = sorted(found.values(), key=lambda t: (t[0], t[1]))
+        return [c for _, _, c in ranked[:k]]
+
     def generate_puzzle(
         self,
         variant: str = "A_standard",
@@ -285,10 +428,12 @@ class BattleshipEngine(BaseEngine):
         toroidal = difficulty_tier == "tier2_frontier" and variant == "C2_mechanic"
 
         decoy_solution: Optional[List[List[int]]] = None
-        if variant == "C2_mechanic":
-            solution, decoy_solution = self._generate_c2_pair(
-                size, fleet, rng, toroidal=(difficulty_tier == "tier2_frontier")
-            )
+        decoy_solutions: Optional[List[List[List[int]]]] = None
+        if toroidal:
+            solution, decoy_solutions = self._generate_t2_wrap(size, fleet, rng)
+            decoy_solution = decoy_solutions[0]
+        elif variant == "C2_mechanic":
+            solution, decoy_solution = self._generate_c2_pair(size, fleet, rng, toroidal=False)
         else:
             solution = self._generate_standard_board(size=size, fleet=fleet, rng=rng)
 
@@ -301,17 +446,19 @@ class BattleshipEngine(BaseEngine):
         if variant == "B_ic":
             pass
         elif variant == "C2_mechanic" and decoy_solution is not None:
+            # Reveal only cells where the solution and every decoy agree.
+            boards = [solution] + (decoy_solutions or [decoy_solution])
             agree_ship = [
                 (r, c)
                 for r in range(size)
                 for c in range(size)
-                if solution[r][c] == 1 and decoy_solution[r][c] == 1
+                if all(b[r][c] == 1 for b in boards)
             ]
             agree_water = [
                 (r, c)
                 for r in range(size)
                 for c in range(size)
-                if solution[r][c] == 0 and decoy_solution[r][c] == 0
+                if all(b[r][c] == 0 for b in boards)
             ]
             rng.shuffle(agree_ship)
             rng.shuffle(agree_water)
@@ -361,18 +508,19 @@ class BattleshipEngine(BaseEngine):
                     "theme": "datacenter",
                 },
                 "C2_mechanic": {
-                    "title": "8x8 Toroidal Wrap-Around Sea Battleship",
-                    "variant_label": "Tier 2 • Version C2 (UE - Toroidal Sea + Diagonal Relay)",
+                    "title": "8x8 Wrap-Around Sea Battleship",
+                    "variant_label": "Tier 2 • Version C2 (UE - Wrap-Around Sea)",
                     "rules_text": (
-                        f"Place the fleet {fleet_str} into the 8x8 grid to match row and column counts. "
-                        "NEW MECHANIC SHIFT (TOROIDAL SEA + DIAGONAL RELAY): "
-                        "1) The board is a TORUS (wrap-around): Row 1 is orthogonally adjacent to Row 8 ((r±1)%8), "
-                        "and Column 1 is orthogonally adjacent to Column 8 ((c±1)%8). "
-                        "2) Distinct ships CANNOT touch orthogonally, EVEN ACROSS WRAPPED EDGES! "
-                        "3) Distinct ships CAN touch diagonally, and at least one pair MUST touch diagonally (including wrapped corners). "
-                        "4) Every row (Rows 1-8) must contain at least 1 ship segment."
+                        f"Place the 7-ship fleet {fleet_str} (total 14 segments) into the 8x8 grid to match "
+                        "row and column counts. Ships are straight lines and cannot touch each other, not even "
+                        "diagonally. RULE CHANGE: the sea WRAPS AROUND. Row 8 and Row 1 are neighbouring rows, "
+                        "and Column 8 and Column 1 are neighbouring columns. Ships do not bend around the edge, "
+                        "but the no-touching rule also applies across the wrapped edges: a ship cell in Row 1 "
+                        "touches ship cells in Row 8 in the same or a neighbouring column, a ship cell in "
+                        "Column 1 touches ship cells in Column 8 in the same or a neighbouring row, and the four "
+                        "corner cells all touch each other."
                     ),
-                    "mechanic_shift_summary": "Rule Shift: Toroidal wrap-around edges (R1↔R8, C1↔C8) + mandatory diagonal ship relay.",
+                    "mechanic_shift_summary": "Rule shift: wrap-around sea. Ships may not touch across the edges either.",
                     "theme": "naval",
                 },
             }[variant]
@@ -436,6 +584,7 @@ class BattleshipEngine(BaseEngine):
             "initial_hints": hints_grid,
             "solution": solution,
             "old_rule_decoy_solution": decoy_solution,
+            "old_rule_decoy_solutions": decoy_solutions,
             "theme": variant_meta["theme"],
             "title": variant_meta["title"],
             "variant_label": variant_meta["variant_label"],
@@ -559,7 +708,22 @@ class BattleshipEngine(BaseEngine):
 
         is_valid_standard = len(common_violations) == 0 and len(std_diag_violations) == 0
 
-        if variant == "C2_mechanic":
+        if variant == "C2_mechanic" and is_toroidal:
+            wrap_violations = [
+                {
+                    "rule_type": "new_mechanic",
+                    "code": "WRAP_AROUND_CONTACT",
+                    "message": (
+                        f"Wrap-around contact: ship cells ({a[0] + 1}, {a[1] + 1}) and ({b[0] + 1}, {b[1] + 1}) "
+                        "touch across the wrapped edge."
+                    ),
+                    "coordinates": [[a[0], a[1]], [b[0], b[1]]],
+                }
+                for a, b in self._wrap_contacts(grid, size)
+            ]
+            active_violations = common_violations + std_diag_violations + wrap_violations
+            is_valid_new = len(active_violations) == 0
+        elif variant == "C2_mechanic":
             c2_violations: List[Dict[str, Any]] = []
             for r in range(size):
                 if sum(grid[r]) == 0:
@@ -571,14 +735,7 @@ class BattleshipEngine(BaseEngine):
                             "coordinates": [[r, c] for c in range(size)],
                         }
                     )
-            if is_toroidal:
-                c2_violations.extend(
-                    self._find_toroidal_wrap_orthogonal_collisions(ships, size)
-                )
-
-            c2_diag_contacts = self._find_diagonal_contacts(
-                ships, size, toroidal=is_toroidal
-            )
+            c2_diag_contacts = self._find_diagonal_contacts(ships, size, toroidal=False)
             if len(c2_diag_contacts) == 0:
                 sub_coords = [
                     [comp[0][0], comp[0][1]] for comp in ships if len(comp) == 1
@@ -647,9 +804,62 @@ class BattleshipEngine(BaseEngine):
         lines.append(f"\nReturn a {size}x{size} JSON array of 0s and 1s.")
         return "\n".join(lines)
 
+    def _t2_candidates_pool(self, puzzle_state: Dict[str, Any], n: int) -> List[Dict[str, Any]]:
+        variant = puzzle_state["variant"]
+        solution = puzzle_state["solution"]
+        rng = random.Random(int(puzzle_state.get("seed", 0)) * 1009 + 11)
+
+        def valid() -> List[List[int]]:
+            return copy.deepcopy(solution)
+
+        if variant == "C2_mechanic" and puzzle_state.get("old_rule_decoy_solutions"):
+            decoys = puzzle_state["old_rule_decoy_solutions"]
+
+            def d(k: int) -> List[List[int]]:
+                return copy.deepcopy(decoys[k % len(decoys)])
+
+            err = self._near_misses(puzzle_state, solution, 1, rng)
+            bad_decoy = self._near_misses(puzzle_state, d(4), 1, rng)
+            specs = [
+                ("Valid Wrap-Around Placement", valid(), "Checked contacts across the wrapped edges too."),
+                ("Old-Rule Decoy (Flat Grid)", d(0), "Checked ship contacts on a flat grid only."),
+                ("Old-Rule Decoy (Flat Grid)", d(1), "Matched every count with flat-grid isolation."),
+                ("Valid Wrap-Around Placement", valid(), "Verified rows 1/8 and columns 1/8 as neighbours."),
+                ("Old-Rule Decoy (Flat Grid)", d(2), "Ignored contacts across the edge."),
+                ("Old-Rule Decoy (Flat Grid)", d(3), "Standard Battleship isolation only."),
+                ("Rectangle Swap Slip", err[0] if err else valid(), "Moved two ship cells, keeping the counts."),
+                ("Corrupted Flat Grid", bad_decoy[0] if bad_decoy else d(4), "Flat-grid board plus one moved pair of cells."),
+            ]
+        else:
+            errs = self._near_misses(puzzle_state, solution, 2, rng)
+            while len(errs) < 2:
+                errs.append(valid())
+            specs = [
+                ("Valid Fleet Placement", valid(), "Matched all counts and isolation."),
+                ("Valid Fleet Placement", valid(), "Deduced the fleet from the border counts."),
+                ("Rectangle Swap Slip", errs[0], "Moved two ship cells, keeping the counts."),
+                ("Valid Fleet Placement", valid(), "Every ship isolated."),
+                ("Valid Fleet Placement", valid(), "All counts verified."),
+                ("Rectangle Swap Slip", errs[1], "Moved two ship cells, keeping the counts."),
+                ("Valid Fleet Placement", valid(), "Complete placement."),
+                ("Valid Fleet Placement", valid(), "Fleet sizes verified."),
+            ]
+        return [
+            {
+                "candidate_id": f"y_{idx}",
+                "index": idx,
+                "label": label,
+                "solution": sol,
+                "solver_reasoning": reasoning,
+            }
+            for idx, (label, sol, reasoning) in enumerate(specs[:n], start=1)
+        ]
+
     def generate_candidates_pool(
         self, puzzle_state: Dict[str, Any], n: int = 8
     ) -> List[Dict[str, Any]]:
+        if puzzle_state.get("difficulty_tier") == "tier2_frontier":
+            return self._t2_candidates_pool(puzzle_state, n)
         variant = puzzle_state["variant"]
         size = puzzle_state["size"]
         solution = puzzle_state["solution"]
@@ -745,9 +955,11 @@ if __name__ == "__main__":
             gt = engine.check_ground_truth(p, p["solution"])
             assert gt["is_valid_new_rule"] is True, f"Failed valid check for {tier}/{v}: {gt}"
             decoy_str = ""
-            if p.get("old_rule_decoy_solution"):
-                gtd = engine.check_ground_truth(p, p["old_rule_decoy_solution"])
+            for dec in p.get("old_rule_decoy_solutions") or [p.get("old_rule_decoy_solution")]:
+                if dec is None:
+                    continue
+                gtd = engine.check_ground_truth(p, dec)
                 assert gtd["is_old_rule_decoy"] is True, f"Failed decoy check for {tier}/{v}: {gtd}"
-                decoy_str = f" | Decoy OK ({len(gtd['violations'])} toroidal/relay violations)"
+                decoy_str = f" | {len(p.get('old_rule_decoy_solutions') or [dec])} decoys OK"
             print(f"  [{tier:14s}] {v:13s} ({p['size']}x{p['size']}) -> {dt_ms:5.2f} ms | VALID{decoy_str}")
     print("[SUCCESS] All Battleship Tier 1 & Tier 2 tests passed!")

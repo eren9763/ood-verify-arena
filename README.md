@@ -61,3 +61,41 @@ npm install
 npm run dev
 ```
 Open `http://localhost:3000` in your browser.
+
+---
+
+## 3. Running Experiments (CLI)
+
+Use the CLI for paper results, not the dashboard. **Simulated mode is a UI demo only:** its candidates and judge scores are hand-written and must never be reported as results.
+
+Put API keys in `backend/.env` (git-ignored), e.g. `OPENROUTER_API_KEY=...`. The script reads it and never prints the key.
+
+```bash
+cd ood-verify-arena/backend
+
+# Self-verification: the solver model is also the judge and writes the SymVerify code.
+# Output goes to results/experiments/<game>/<tier>/<model>.jsonl (one file per model).
+python run_experiment.py --game sudoku --tier tier1_standard --seeds 0-19 --n 4 --budget-usd 1.0 \
+    --solver-provider opensource --solver-model qwen/qwen3.5-9b --min-max-tokens 16384
+
+# Cross-verification: add a different judge
+python run_experiment.py --game sudoku --tier tier1_6x6 --seeds 0-19 --n 4 \
+    --solver-provider opensource --solver-model openai/gpt-6-luna \
+    --judge-provider opensource --judge-model anthropic/claude-haiku-5.5
+
+python analyze_results.py "results/experiments/sudoku/*/*.jsonl" --csv results/summary.csv
+```
+
+- `--tier tier1_6x6` (Sudoku only) puts every variant on a 6x6 board, for models that solve 4x4 perfectly.
+- `--candidates engine` skips the solver: the engine builds a fixed pool of 8 candidates per puzzle (correct answers, old-rule decoys, near-miss errors) and the model only judges them and writes the SymVerify code.
+- Zebra `tier2_frontier` makes a new random 6-house x 5-attribute puzzle per seed, checked by an exact solver to have one solution (`engines/zebra_logic.py`). In C2 the houses stand in a circle; its decoys are the other solutions of the same clues read as a row.
+- Battleship `tier2_frontier` C2 is a wrap-around sea: ships may not touch across the edges either. Its 5 decoys per puzzle are other boards with the same row/column counts that are valid on a flat grid but touch across an edge; hints are only revealed where the solution and all decoys agree.
+- `run_symverify_ablation.py` runs Ablation 4 on the same pools: the raw SymVerify code vs the code after unit tests that use no answer key (it must run, reject a board that is invalid by construction, and reject a copy of an accepted board with one given fact broken); a failed test makes the model rewrite the code, up to 3 attempts. `--pass-givens` calls the code as `verify_solution(state, puzzle)` with the given cells, targets and hints, so the model does not copy them by hand. Summarize with `analyze_symverify_ablation.py`.
+- `make_summary.py` rebuilds all result tables in `backend/results/summary/` (`TABLES.md` and CSVs). The findings are discussed in [`ANALYSIS.md`](ANALYSIS.md).
+- `--reasoning-effort` (default `low`) sets the same OpenRouter thinking level for every model and call. `--min-max-tokens` (default 8192) keeps long thinking from cutting off the answer.
+- `--budget-usd` stops starting new puzzles once the run has spent that much on the OpenRouter key.
+
+- Every candidate is saved (one JSON line per puzzle). Re-running a command resumes where it stopped.
+- **API errors** are retried twice, then left out of all metrics and reported as error rates. An unreadable model answer counts as wrong.
+- **SymVerify** uses the LLM-written verifier as-is. It is never tested against the answer key and never replaced by the hand-written verifier, so formalization errors count against it. `sym_accepts_ref` and `sym_rejects_decoy` measure those errors for analysis only. LLM code runs in a separate process with a 5 s timeout per candidate.
+- **If a verifier accepts no candidate**, nothing is filtered, so the GV-Gap is 0. This rule is the same for the neural judge and SymVerify.

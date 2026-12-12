@@ -377,6 +377,15 @@ class MultiProviderLLMRouter:
     Never logs or persists API keys.
     """
 
+    # Experiment-wide settings, set once by run_experiment.py (the dashboard leaves them off).
+    # OpenRouter's unified `reasoning` parameter, e.g. {"effort": "low"}, sent with every
+    # OpenRouter request so all models think at the same level.
+    openrouter_reasoning: Optional[Dict[str, Any]] = None
+    # Lower bound for max_tokens so a model's thinking does not cut off its JSON answer.
+    min_max_tokens: int = 0
+    # Providers bill a request even if we stop waiting, so give slow thinking models time.
+    request_timeout_s: float = 90.0
+
     def resolve_api_key(self, provider: str, explicit_key: Optional[str]) -> Optional[str]:
         if explicit_key and explicit_key.strip():
             return explicit_key.strip()
@@ -396,6 +405,7 @@ class MultiProviderLLMRouter:
         temperature: float = 0.7,
         json_mode: bool = False,
         max_tokens: int = 1200,
+        retries: int = 2,
     ) -> Dict[str, Any]:
         """
         Executes a live external LLM API request and returns full raw telemetry:
@@ -407,53 +417,61 @@ class MultiProviderLLMRouter:
             "completion_tokens": Optional[int],
             "reasoning_tokens": Optional[int],
           }
-        Never falls back to simulated data.
+        Failed requests (network errors, rate limits) are retried `retries` times with
+        2s, 4s, ... backoff before the error is raised. Never falls back to simulated data.
         """
         if provider == "simulated":
             raise ValueError("Cannot call live LLM API with provider='simulated'.")
 
         resolved_key = self.resolve_api_key(provider, api_key)
-        t0 = time.perf_counter()
-
-        if provider == "anthropic":
-            res = self._call_anthropic(
-                model=model,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                api_key=resolved_key,
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
-        elif provider == "gemini":
-            res = self._call_gemini(
-                model=model,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                api_key=resolved_key,
-                temperature=temperature,
-                json_mode=json_mode,
-                max_tokens=max_tokens,
-            )
-        else:
-            effective_base_url = (
-                base_url.strip()
-                if base_url and base_url.strip()
-                else PROVIDER_DEFAULT_BASE_URLS.get(provider, "https://api.openai.com/v1")
-            )
-            res = self._call_openai_compatible(
-                provider=provider,
-                model=model,
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                api_key=resolved_key,
-                base_url=effective_base_url,
-                temperature=temperature,
-                json_mode=json_mode,
-                max_tokens=max_tokens,
-            )
-
-        res["latency_ms"] = max(1, int((time.perf_counter() - t0) * 1000))
-        return res
+        for attempt in range(retries + 1):
+            if attempt:
+                time.sleep(2 ** attempt)
+            t0 = time.perf_counter()
+            try:
+                if provider == "anthropic":
+                    res = self._call_anthropic(
+                        model=model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        api_key=resolved_key,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                    )
+                elif provider == "gemini":
+                    res = self._call_gemini(
+                        model=model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        api_key=resolved_key,
+                        temperature=temperature,
+                        json_mode=json_mode,
+                        max_tokens=max_tokens,
+                    )
+                else:
+                    effective_base_url = (
+                        base_url.strip()
+                        if base_url and base_url.strip()
+                        else PROVIDER_DEFAULT_BASE_URLS.get(provider, "https://api.openai.com/v1")
+                    )
+                    res = self._call_openai_compatible(
+                        provider=provider,
+                        model=model,
+                        system_prompt=system_prompt,
+                        user_prompt=user_prompt,
+                        api_key=resolved_key,
+                        base_url=effective_base_url,
+                        temperature=temperature,
+                        json_mode=json_mode,
+                        max_tokens=max_tokens,
+                    )
+            except Exception:
+                if attempt == retries:
+                    raise
+                continue
+            res["latency_ms"] = max(1, int((time.perf_counter() - t0) * 1000))
+            return res
+        raise RuntimeError("unreachable")
 
     def complete(
         self,
@@ -466,6 +484,7 @@ class MultiProviderLLMRouter:
         temperature: float = 0.7,
         json_mode: bool = False,
         max_tokens: int = 1200,
+        retries: int = 2,
     ) -> str:
         res = self.complete_with_telemetry(
             provider=provider,
@@ -477,6 +496,7 @@ class MultiProviderLLMRouter:
             temperature=temperature,
             json_mode=json_mode,
             max_tokens=max_tokens,
+            retries=retries,
         )
         return res["content"]
 
@@ -517,6 +537,8 @@ class MultiProviderLLMRouter:
         effective_key = api_key or ("ollama-local" if is_local else None)
         if not effective_key:
             raise ValueError(f"Missing API key for provider '{provider}' ({model}).")
+        max_tokens = max(max_tokens, self.min_max_tokens)
+        reasoning = self.openrouter_reasoning if "openrouter.ai" in base_url else None
 
         is_reasoning = _is_reasoning_model(model)
         is_openai_reasoning = provider == "openai" and (
@@ -525,7 +547,7 @@ class MultiProviderLLMRouter:
         )
 
         if OpenAI is not None:
-            client = OpenAI(api_key=effective_key, base_url=base_url, timeout=90.0)
+            client = OpenAI(api_key=effective_key, base_url=base_url, timeout=self.request_timeout_s)
             kwargs: Dict[str, Any] = {
                 "model": model,
                 "messages": [
@@ -542,6 +564,8 @@ class MultiProviderLLMRouter:
                 kwargs["temperature"] = temperature
                 if json_mode and provider == "openai":
                     kwargs["response_format"] = {"type": "json_object"}
+            if reasoning:
+                kwargs["extra_body"] = {"reasoning": reasoning}
 
             try:
                 resp = client.chat.completions.create(**kwargs)
@@ -569,6 +593,8 @@ class MultiProviderLLMRouter:
                             retry_kwargs["max_completion_tokens"] = capped_budget
                         else:
                             retry_kwargs["max_tokens"] = capped_budget
+                    if reasoning:
+                        retry_kwargs["extra_body"] = {"reasoning": reasoning}
                     resp = client.chat.completions.create(**retry_kwargs)
                     return self._extract_openai_sdk_telemetry(resp, model)
                 raise
@@ -592,8 +618,10 @@ class MultiProviderLLMRouter:
             payload["max_tokens"] = max_tokens
         if not is_reasoning:
             payload["temperature"] = temperature
+        if reasoning:
+            payload["reasoning"] = reasoning
 
-        with httpx.Client(timeout=90.0) as client:
+        with httpx.Client(timeout=self.request_timeout_s) as client:
             r = client.post(url, headers=headers, json=payload)
             if r.status_code == 400 and ("temperature" in r.text or "max_tokens" in r.text or "max_completion_tokens" in r.text):
                 payload.pop("temperature", None)
@@ -639,7 +667,7 @@ class MultiProviderLLMRouter:
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
-        with httpx.Client(timeout=90.0) as client:
+        with httpx.Client(timeout=self.request_timeout_s) as client:
             r = client.post(url, headers=headers, json=payload)
             if r.status_code >= 400:
                 raise RuntimeError(f"Anthropic API error ({r.status_code}): {r.text[:240]}")
@@ -681,7 +709,7 @@ class MultiProviderLLMRouter:
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": generation_config,
         }
-        with httpx.Client(timeout=90.0) as client:
+        with httpx.Client(timeout=self.request_timeout_s) as client:
             r = client.post(url, params={"key": api_key}, json=payload)
             if r.status_code >= 400:
                 raise RuntimeError(f"Gemini API error ({r.status_code}): {r.text[:240]}")
@@ -719,6 +747,7 @@ class MultiProviderLLMRouter:
                 base_url=base_url,
                 temperature=0.0,
                 max_tokens=32,
+                retries=0,
             )
             ms = int((time.perf_counter() - t0) * 1000)
             return True, ms, f"Connected to {provider}/{model} ({ms} ms): {reply.strip()[:50]}"
@@ -782,6 +811,7 @@ class MultiProviderLLMRouter:
                         "completion_tokens": None,
                         "reasoning_tokens": None,
                         "parse_error": err_msg,
+                        "error_kind": "blocked",
                         "actual_model": model,
                         "leakage_check_passed": False,
                         "raw_solver_prompt": full_raw_prompt,
@@ -789,6 +819,9 @@ class MultiProviderLLMRouter:
                 )
                 continue
 
+            # "api": request failed (network, rate limit, auth). Excluded from metrics.
+            # "format": the model answered but the answer is empty or unparseable. Counts as wrong.
+            error_kind = "api"
             try:
                 tel = self.complete_with_telemetry(
                     provider=provider,
@@ -801,6 +834,7 @@ class MultiProviderLLMRouter:
                     json_mode=True,
                     max_tokens=token_budget,
                 )
+                error_kind = "format"
                 raw_resp = tel["content"]
                 actual_model_used = tel.get("actual_model") or model
                 call_ms = int(tel.get("latency_ms") or max(1, int((time.perf_counter() - t_start) * 1000)))
@@ -847,6 +881,7 @@ class MultiProviderLLMRouter:
                         "completion_tokens": c_tok,
                         "reasoning_tokens": r_tok,
                         "parse_error": None,
+                        "error_kind": None,
                         "actual_model": actual_model_used,
                         "leakage_check_passed": True,
                         "raw_solver_prompt": full_raw_prompt,
@@ -869,6 +904,7 @@ class MultiProviderLLMRouter:
                         "completion_tokens": c_tok,
                         "reasoning_tokens": r_tok,
                         "parse_error": err_str,
+                        "error_kind": error_kind,
                         "actual_model": actual_model_used,
                         "leakage_check_passed": True,
                         "raw_solver_prompt": full_raw_prompt,
