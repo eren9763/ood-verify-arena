@@ -26,7 +26,11 @@ class SymbolicVerifier:
         model: str = "gpt-4o-mini",
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
+        pass_givens: bool = False,
     ):
+        # pass_givens: the code is called as verify_solution(state, puzzle), where `puzzle` holds the
+        # given data from the prompt (see `public_inputs`), so the model does not copy it by hand.
+        self.pass_givens = pass_givens
         self.provider = provider
         self.model = model
         self.api_key = api_key
@@ -103,7 +107,175 @@ class SymbolicVerifier:
             or (decoy_res or {}).get("execution_error"),
         }
 
-    def _synthesize_live_llm(self, puzzle_state: Dict[str, Any]) -> str:
+    # ------------------------------------------------------------------------------------------
+    # Ablation 4: unit-test-filtered SymVerify.
+    # The tests use only what the model is shown (the given cells, hints, targets and domains) and
+    # the unlabeled candidates. They never look at the answer key or the candidate labels.
+    # ------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def public_inputs(puzzle_state: Dict[str, Any]) -> Dict[str, Any]:
+        """The data the prompt already shows: given cells, targets, hints, domains. No rules, no answer."""
+        game = puzzle_state["game"]
+        if game == "sudoku":
+            keys = ("size", "box_rows", "box_cols", "symbols", "initial_grid")
+            return {k: copy.deepcopy(puzzle_state[k]) for k in keys}
+        if game == "battleship":
+            return {
+                "size": puzzle_state["size"],
+                "fleet": list(puzzle_state["fleet_spec"]),
+                "row_targets": list(puzzle_state["row_targets"]),
+                "col_targets": list(puzzle_state["col_targets"]),
+                "hints": copy.deepcopy(puzzle_state.get("initial_hints")),
+            }
+        return {"num_houses": puzzle_state["num_houses"], "domains": copy.deepcopy(puzzle_state["domains"])}
+
+    @staticmethod
+    def _puzzle_arg_doc(puzzle_state: Dict[str, Any]) -> str:
+        game = puzzle_state["game"]
+        if game == "sudoku":
+            return ("`puzzle` is a dict with keys 'size', 'box_rows', 'box_cols', 'symbols' and 'initial_grid' "
+                    "(the starting grid as a 2D list; None marks an empty cell).")
+        if game == "battleship":
+            return ("`puzzle` is a dict with keys 'size', 'fleet' (list of ship lengths), 'row_targets', "
+                    "'col_targets' and 'hints' (2D list; None = not revealed, 1 = ship, 0 = water).")
+        return ("`puzzle` is a dict with keys 'num_houses' and 'domains' (attribute name -> list of its values). "
+                "The numbered clues are not in `puzzle`; write them into your code.")
+
+    @staticmethod
+    def _trivial_probe(puzzle_state: Dict[str, Any]) -> Tuple[str, Any]:
+        """A board that is invalid by construction and must be rejected."""
+        game = puzzle_state["game"]
+        if game == "sudoku":
+            s0 = puzzle_state["symbols"][0]
+            board = [[s0 if v is None else v for v in row] for row in puzzle_state["initial_grid"]]
+            return f"the starting grid with every empty cell filled with {s0!r}", board
+        if game == "battleship":
+            sz = puzzle_state["size"]
+            return "an all-water board (all 0s), which misses every row and column target", [
+                [0] * sz for _ in range(sz)
+            ]
+        attrs = list(puzzle_state["domains"].keys())
+        board = [
+            {"house": i + 1, **{a: puzzle_state["domains"][a][0] for a in attrs}}
+            for i in range(puzzle_state["num_houses"])
+        ]
+        return "an assignment where every house has the same value for every attribute", board
+
+    @staticmethod
+    def _clue_break(puzzle_state: Dict[str, Any], sol: Any) -> Optional[Tuple[str, Any]]:
+        """
+        Copy of a candidate with one given fact broken (a given cell, a revealed hint, or the
+        'each value exactly once' rule). If the verifier accepted `sol`, it must reject this copy.
+        """
+        game = puzzle_state["game"]
+        try:
+            board = copy.deepcopy(sol)
+            if game == "sudoku":
+                syms = puzzle_state["symbols"]
+                for r, row in enumerate(puzzle_state["initial_grid"]):
+                    for c, v in enumerate(row):
+                        if v is not None:
+                            w = syms[(syms.index(v) + 1) % len(syms)]
+                            board[r][c] = w
+                            return (
+                                f"the given cell (row {r + 1}, col {c + 1}) changed from {v!r} to {w!r}",
+                                board,
+                            )
+                return None
+            if game == "battleship":
+                for r, row in enumerate(puzzle_state.get("initial_hints") or []):
+                    for c, v in enumerate(row):
+                        if v is not None:
+                            board[r][c] = 1 - int(v)
+                            return (
+                                f"the revealed hint at (row {r + 1}, col {c + 1}) flipped from {v} to {1 - int(v)}",
+                                board,
+                            )
+                board[0][0] = 1 - int(board[0][0])
+                return "cell (row 1, col 1) flipped, which breaks the row 1 and column 1 targets", board
+            attr = list(puzzle_state["domains"].keys())[0]
+            board[1][attr] = board[0][attr]
+            return f"House 2's {attr} set to House 1's {attr} ({board[0][attr]!r}), so a value is used twice", board
+        except Exception:
+            return None
+
+    def unit_test_verifier(
+        self, code_str: str, puzzle_state: Dict[str, Any], candidate_solutions: List[Any]
+    ) -> List[str]:
+        """Returns the failed checks (empty list = all passed). Uses no answer key and no labels."""
+        failures: List[str] = []
+        sols = [s for s in candidate_solutions if s is not None]
+        probe_desc, probe = self._trivial_probe(puzzle_state)
+        res = self.execute_verifier_batch(code_str, sols + [probe], puzzle_state=puzzle_state)
+        errors = sorted({r["execution_error"] for r in res if r["execution_error"]})
+        for e in errors[:2]:
+            failures.append(f"Your function raised an error or did not run: {e}")
+        if errors:
+            return failures
+        if res[-1]["passed"]:
+            failures.append(f"It accepted {probe_desc}. That board is invalid and must be rejected.")
+        breaks = []
+        for sol, r in zip(sols, res[:-1]):
+            if r["passed"]:
+                b = self._clue_break(puzzle_state, sol)
+                if b is not None:
+                    breaks.append(b)
+        if breaks:
+            bres = self.execute_verifier_batch(code_str, [b for _, b in breaks], puzzle_state=puzzle_state)
+            for (desc, _), r in zip(breaks, bres):
+                if r["execution_error"]:
+                    failures.append(f"Your function raised an error: {r['execution_error']}")
+                    break
+                if r["passed"]:
+                    failures.append(
+                        f"It accepted a copy of a board it had accepted, with {desc}. "
+                        "That copy breaks a given fact and must be rejected."
+                    )
+                    break
+        return failures
+
+    def synthesize_with_unit_tests(
+        self, puzzle_state: Dict[str, Any], candidate_solutions: List[Any], max_attempts: int = 3
+    ) -> Dict[str, Any]:
+        """
+        Writes the verifier, runs the unit tests, and asks the model to fix the code (showing it
+        the failed checks) until the tests pass or `max_attempts` is reached. The first attempt is
+        the raw verifier of Ablation 4; the returned `final_code` is the filtered one.
+        """
+        attempts: List[Dict[str, Any]] = []
+        feedback: Optional[str] = None
+        previous: Optional[str] = None
+        for _ in range(max_attempts):
+            try:
+                code = self._synthesize_live_llm(puzzle_state, feedback=feedback, previous_code=previous)
+                source = f"llm_autoformalized ({self.provider}/{self.model})"
+            except Exception as exc:
+                reason = f"{type(exc).__name__}: {exc}".replace("\n", " ")[:300]
+                code = f"# SymVerify synthesis failed: {reason}\n"
+                source = f"llm_synthesis_failed ({self.provider}/{self.model})"
+                failures = [f"synthesis failed: {reason}"]
+            else:
+                failures = self.unit_test_verifier(code, puzzle_state, candidate_solutions)
+            attempts.append({"code": code, "source": source, "failures": failures})
+            if not failures:
+                break
+            if source.startswith("llm_autoformalized"):
+                feedback, previous = "\n".join(f"- {f}" for f in failures), code
+        final = next((a for a in attempts if not a["failures"]), attempts[-1])
+        return {
+            "attempts": attempts,
+            "final_code": final["code"],
+            "final_attempt": attempts.index(final) + 1,
+            "tests_passed": not final["failures"],
+        }
+
+    def _synthesize_live_llm(
+        self,
+        puzzle_state: Dict[str, Any],
+        feedback: Optional[str] = None,
+        previous_code: Optional[str] = None,
+    ) -> str:
         tier = puzzle_state.get("difficulty_tier", "tier1_standard")
         game = puzzle_state["game"]
         token_budget = 4096 if tier == "tier2_frontier" else 2048
@@ -122,9 +294,13 @@ class SymbolicVerifier:
             dkeys = ["house"] + list(puzzle_state["domains"].keys())
             schema_example = f"list of {nh} dicts (ordered house 1..{nh}) each having keys {dkeys}"
 
+        signature = (
+            "def verify_solution(state, puzzle) -> tuple[bool, list[str]]:" if self.pass_givens
+            else "def verify_solution(state) -> tuple[bool, list[str]]:"
+        )
         system_prompt = (
             "You are an expert Python formal verification engineer. "
-            "Write a standalone Python function `def verify_solution(state) -> tuple[bool, list[str]]:` "
+            f"Write a standalone Python function `{signature}` "
             "that verifies a candidate solution against ALL rules, ALL initial clues/targets, AND ALL numbered clues, "
             "returning `(is_valid, violations_list)`. "
             "Use only these Python built-ins: abs, all, any, bool, dict, divmod, enumerate, filter, float, "
@@ -135,8 +311,23 @@ class SymbolicVerifier:
         user_prompt = (
             f"{full_problem_prompt}\n\n"
             f"Candidate State Schema (NO ground truth given): {schema_example}\n"
-            "Write `def verify_solution(state) -> tuple[bool, list[str]]:` checking EVERY SINGLE clue, target, hint, and mechanic shift."
         )
+        if self.pass_givens:
+            user_prompt += (
+                f"{self._puzzle_arg_doc(puzzle_state)} Read the given data from `puzzle` "
+                "instead of copying it into your code.\n"
+            )
+        user_prompt += (
+            f"Write `{signature}` checking EVERY SINGLE clue, target, hint, and mechanic shift."
+        )
+        if feedback and previous_code:
+            user_prompt += (
+                "\n\nYour previous verifier was:\n```python\n"
+                f"{previous_code}\n```\n"
+                "It failed these automatic checks:\n"
+                f"{feedback}\n"
+                "Fix it and return the complete corrected function."
+            )
         raw = self.router.complete(
             provider=self.provider,
             model=self.model,
@@ -464,12 +655,14 @@ class SymbolicVerifier:
             return code
 
     def execute_verifier(
-        self, code_str: str, candidate_solution: Any, timeout_s: float = DEFAULT_TIMEOUT_S
+        self, code_str: str, candidate_solution: Any, timeout_s: float = DEFAULT_TIMEOUT_S,
+        puzzle_state: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        return self.execute_verifier_batch(code_str, [candidate_solution], timeout_s)[0]
+        return self.execute_verifier_batch(code_str, [candidate_solution], timeout_s, puzzle_state)[0]
 
     def execute_verifier_batch(
-        self, code_str: str, solutions: List[Any], timeout_s: float = DEFAULT_TIMEOUT_S
+        self, code_str: str, solutions: List[Any], timeout_s: float = DEFAULT_TIMEOUT_S,
+        puzzle_state: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Our own hand-written verifier runs in-process. LLM-written code runs in a child process
@@ -482,10 +675,15 @@ class SymbolicVerifier:
             if s is None:
                 results[i] = {"passed": False, "violations": ["No parseable solution to verify"], "execution_error": None}
         if to_run:
+            if self.pass_givens and puzzle_state is None:
+                raise ValueError("pass_givens=True needs puzzle_state to build the `puzzle` argument")
+            puzzle = self.public_inputs(puzzle_state) if self.pass_givens else None
             if code_str in self._trusted_codes:
-                ran = [run_verifier_inline(code_str, solutions[i]) for i in to_run]
+                ran = [run_verifier_inline(code_str, solutions[i], puzzle) for i in to_run]
             else:
-                ran = run_verifier_batch_isolated(code_str, [solutions[i] for i in to_run], timeout_s)
+                ran = run_verifier_batch_isolated(
+                    code_str, [solutions[i] for i in to_run], timeout_s, puzzle
+                )
             for i, res in zip(to_run, ran):
                 results[i] = res
         return results  # type: ignore[return-value]

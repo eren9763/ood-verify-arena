@@ -8,6 +8,7 @@ process only has to import this file.
 Note: restricted builtins are not a security sandbox. Only run code from models you chose.
 """
 import builtins
+import copy
 import multiprocessing
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -46,9 +47,10 @@ def _load_function(code_str: str) -> Tuple[Optional[Callable], Optional[str]]:
     return fn, None
 
 
-def _call(fn: Callable, candidate_solution: Any) -> Dict[str, Any]:
+def _call(fn: Callable, candidate_solution: Any, puzzle: Any = None) -> Dict[str, Any]:
     try:
-        out = fn(candidate_solution)
+        # A fresh copy of the puzzle data per call, so the code cannot carry state between candidates.
+        out = fn(candidate_solution) if puzzle is None else fn(candidate_solution, copy.deepcopy(puzzle))
         if isinstance(out, tuple) and len(out) == 2:
             passed, violations = out
         else:
@@ -62,14 +64,14 @@ def _call(fn: Callable, candidate_solution: Any) -> Dict[str, Any]:
         return _error(f"{type(exc).__name__}: {exc}")
 
 
-def run_verifier_inline(code_str: str, candidate_solution: Any) -> Dict[str, Any]:
+def run_verifier_inline(code_str: str, candidate_solution: Any, puzzle: Any = None) -> Dict[str, Any]:
     fn, load_error = _load_function(code_str)
     if load_error:
         return _error(load_error)
-    return _call(fn, candidate_solution)
+    return _call(fn, candidate_solution, puzzle)
 
 
-def _batch_worker(code_str: str, conn: Any) -> None:
+def _batch_worker(code_str: str, conn: Any, puzzle: Any = None) -> None:
     fn, load_error = _load_function(code_str)
     try:
         conn.send(("ready", load_error))
@@ -78,7 +80,7 @@ def _batch_worker(code_str: str, conn: Any) -> None:
             if command == "stop":
                 break
             try:
-                conn.send(_call(fn, solution))
+                conn.send(_call(fn, solution, puzzle))
             except (EOFError, OSError):
                 raise
             except Exception as exc:  # result not picklable
@@ -98,17 +100,19 @@ def _stop(proc: Any, conn: Any) -> None:
 
 
 def run_verifier_batch_isolated(
-    code_str: str, solutions: List[Any], timeout_s: float = DEFAULT_TIMEOUT_S
+    code_str: str, solutions: List[Any], timeout_s: float = DEFAULT_TIMEOUT_S, puzzle: Any = None
 ) -> List[Dict[str, Any]]:
     """
-    Runs verify_solution on each solution in one child process. If a call times out or crashes,
+    Runs verify_solution on each solution in one child process. If `puzzle` is given, the code is
+    called as verify_solution(solution, puzzle). If a call times out or crashes,
     that candidate is marked as failed and a fresh process continues with the rest.
     """
     ctx = multiprocessing.get_context("spawn")
     results: List[Dict[str, Any]] = []
     while len(results) < len(solutions):
         conn, child_conn = ctx.Pipe(duplex=True)
-        proc = ctx.Process(target=_batch_worker, args=(code_str, child_conn), daemon=True)
+        worker_args = (code_str, child_conn) if puzzle is None else (code_str, child_conn, puzzle)
+        proc = ctx.Process(target=_batch_worker, args=worker_args, daemon=True)
         proc.start()
         child_conn.close()
         try:
