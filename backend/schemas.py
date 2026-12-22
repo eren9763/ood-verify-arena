@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 GameType = Literal["sudoku", "battleship", "zebra"]
 VariantType = Literal["A_standard", "B_ic", "C1_isomorphic", "C2_mechanic"]
-DifficultyTierType = Literal["tier1_standard", "tier1_6x6", "tier2_frontier", "tier2_simple"]
+DifficultyTierType = Literal["tier1_standard", "tier1_6x6", "tier2_frontier", "tier2_simple", "tier2_diagonal"]
 LLMProviderType = Literal[
     "simulated",
     "openai",

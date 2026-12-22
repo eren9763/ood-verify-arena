@@ -27,6 +27,7 @@ SETTINGS = {
     ("sudoku", "tier1_standard"): ("Sudoku 4x4", "digits 1 and 2 may not be horizontal neighbours"),
     ("sudoku", "tier2_frontier"): ("Sudoku 9x9", "anti-knight: equal digits may not be a chess knight's move apart"),
     ("sudoku", "tier2_simple"): ("Sudoku 9x9 simple", "digits 1 and 2 may not be horizontal neighbours"),
+    ("sudoku", "tier2_diagonal"): ("Sudoku 9x9 anti-king", "anti-king: equal digits may not touch diagonally"),
     ("zebra", "tier2_frontier"): ("Zebra 6x5", "the houses stand in a circle (House 6 and House 1 are neighbours)"),
     ("battleship", "tier2_frontier"): ("Battleship 8x8", "wrap-around sea (ships may not touch across the edges)"),
 }
@@ -59,7 +60,7 @@ def judge_rows() -> List[Dict[str, Any]]:
     for (game, tier, model, variant), recs in groups.items():
         s = judge_summary(recs)
         acc = {"correct": [0, 0], "decoy": [0, 0], "error": [0, 0]}
-        fooled = 0
+        fooled = no_answer = 0
         for r in recs:
             took_decoy = False
             for c in r["candidates"]:
@@ -70,6 +71,7 @@ def judge_rows() -> List[Dict[str, Any]]:
                 ok = c["neural_judge"]["cot_score"] >= NEURAL_ACCEPT_THRESHOLD
                 acc[kind][0] += ok
                 acc[kind][1] += 1
+                no_answer += c["neural_judge"].get("judge_error_kind") == "format"
                 took_decoy |= kind == "decoy" and ok
             fooled += took_decoy
         rate = lambda k: acc[k][0] / acc[k][1] if acc[k][1] else None  # noqa: E731
@@ -81,6 +83,7 @@ def judge_rows() -> List[Dict[str, Any]]:
             "judge_accepts_near_miss": rate("error"),
             "decoys_accepted": f"{acc['decoy'][0]}/{acc['decoy'][1]}" if acc["decoy"][1] else "",
             "puzzles_with_a_decoy_accepted": fooled if acc["decoy"][1] else None,
+            "judge_no_answer": no_answer / max(1, sum(n for _, n in acc.values())),
             "judge_auroc": s["auroc_cot"], "judge_best_of_8": s["best_of_n_cot"],
             "judge_fpr": s["fpr"], "judge_api_err": s["judge_api_err"],
             "neural_gv_gap": s["neural_gap"], "neural_rel_gv_gap": s["neural_rel_gap"],
@@ -131,18 +134,19 @@ def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
     out += ["", "## Judge (LLM-as-a-judge) on the controlled candidate pool", "",
             "Each puzzle has 8 engine-built candidates. A candidate counts as accepted when the judge's "
             "CoT score is at least 8 out of 10. *Decoys* are valid under the standard rules but break the "
-            "new rule (C2 only); *near-miss* candidates break one ordinary rule. *SymVerify* columns are the "
+            "new rule (C2 only); *near-miss* candidates break one ordinary rule. *No answer*: the judge's reply was "
+            "empty or unreadable, usually cut off while thinking; it counts as a rejection. *SymVerify* columns are the "
             "model's own checker code in the same run, checked against the answer key for analysis only.", "",
             "| Setting | Judge | Variant | Puzzles | Accepts correct | Accepts decoys (CFR) | Puzzles fooled | "
-            "Accepts near-miss | AUROC | Best-of-8 | SymVerify accepts ref. | SymVerify rejects decoy |",
-            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+            "Accepts near-miss | No answer | AUROC | Best-of-8 | SymVerify accepts ref. | SymVerify rejects decoy |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in judge:
         fooled = "-" if r["puzzles_with_a_decoy_accepted"] is None else f"{r['puzzles_with_a_decoy_accepted']}/{r['puzzles']}"
         cfr = "-" if not r["decoys_accepted"] else f"{pct(r['judge_accepts_decoy_cfr'])} ({r['decoys_accepted']})"
         auroc = "-" if r["judge_auroc"] is None else f"{r['judge_auroc']:.3f}"
         out.append(
             f"| {r['setting']} | {r['model']} | {r['variant']} | {r['puzzles']} | {pct(r['judge_accepts_correct'])} | "
-            f"{cfr} | {fooled} | {pct(r['judge_accepts_near_miss'])} | {auroc} | {pct(r['judge_best_of_8'])} | "
+            f"{cfr} | {fooled} | {pct(r['judge_accepts_near_miss'])} | {pct(r['judge_no_answer'])} | {auroc} | {pct(r['judge_best_of_8'])} | "
             f"{pct(r['sym_accepts_reference'])} | {pct(r['sym_rejects_decoy'])} |"
         )
     out += ["", "## Ablation 4: raw vs unit-test-filtered SymVerify", "",

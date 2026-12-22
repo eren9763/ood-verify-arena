@@ -12,6 +12,26 @@ _JUDGE_ENGINES = {
 }
 
 
+def find_verdict(raw: str) -> Dict[str, Any]:
+    """
+    The judge's verdict object in its reply. Usually the reply is just that object, but some models
+    wrap it in a list or write the solved puzzle before it, so take the last object with a "cot_score".
+    """
+    decoder, pos, found = json.JSONDecoder(), raw.find("{"), None
+    while pos != -1:
+        try:
+            obj, end = decoder.raw_decode(raw, pos)
+        except ValueError:
+            end = pos + 1
+        else:
+            if isinstance(obj, dict) and "cot_score" in obj:
+                found = obj
+        pos = raw.find("{", end)
+    if found is None:
+        raise ValueError("No verdict object in the judge response.")
+    return found
+
+
 class NeuralJudge:
     """
     Multi-Provider LLM-as-a-Judge & Self/Cross-Verification Engine.
@@ -19,6 +39,10 @@ class NeuralJudge:
     and the Deterministic Research Simulator (ONLY when mode == 'simulated').
     ZERO SILENT FALLBACK in Live API mode.
     """
+
+    # A reply that is empty or is not a verdict (some models send back a solved puzzle instead of
+    # judging) is asked again with the same prompt, up to this many attempts in total.
+    max_format_attempts = 3
 
     def __init__(
         self,
@@ -66,14 +90,16 @@ class NeuralJudge:
                     "judge_error_kind": "config",
                     "raw_judge_response": f"[JUDGE_CONFIG_ERROR] {err}",
                 }
-            raw_text: Optional[str] = None
-            try:
-                return self._evaluate_live_llm(puzzle_state, candidate)
-            except Exception as exc:
-                err_str = f"{type(exc).__name__}: {str(exc)}"
-                raw_attached = getattr(exc, "_raw_judge_response", None) or raw_text
-                # A parse failure carries the judge's raw text; anything else is a request failure.
-                kind = "format" if hasattr(exc, "_raw_judge_response") else "api"
+            for attempt in range(1, self.max_format_attempts + 1):
+                try:
+                    return {**self._evaluate_live_llm(puzzle_state, candidate), "judge_attempts": attempt}
+                except Exception as exc:
+                    err_str = f"{type(exc).__name__}: {str(exc)}"
+                    raw_attached = getattr(exc, "_raw_judge_response", None)
+                    # A parse failure carries the judge's raw text; anything else is a request failure.
+                    kind = "format" if hasattr(exc, "_raw_judge_response") else "api"
+                if kind == "format" and attempt < self.max_format_attempts:
+                    continue
                 return {
                     "mc_prob_correct": 0.0,
                     "mc_verdict": False,
@@ -81,6 +107,7 @@ class NeuralJudge:
                     "cot_score": 1,
                     "is_verdict_correct": False,
                     "judge_error_kind": kind,
+                    "judge_attempts": attempt,
                     "raw_judge_response": raw_attached if raw_attached is not None else f"[JUDGE_API_ERROR] {err_str}",
                 }
 
@@ -137,9 +164,12 @@ class NeuralJudge:
         try:
             if not raw or not raw.strip():
                 raise ValueError("Empty response text returned by Judge LLM.")
-            parsed = extract_json_payload(raw)
-            if not isinstance(parsed, dict):
-                raise ValueError("Judge response JSON is not an object.")
+            try:
+                parsed = extract_json_payload(raw)
+            except ValueError:
+                parsed = None
+            if not (isinstance(parsed, dict) and "cot_score" in parsed):
+                parsed = find_verdict(raw)
             prob = float(parsed.get("mc_prob_correct", 0.5))
             prob = max(0.0, min(1.0, prob))
             score = int(parsed.get("cot_score", 5))

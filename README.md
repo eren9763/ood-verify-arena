@@ -87,15 +87,18 @@ python analyze_results.py "results/experiments/sudoku/*/*.jsonl" --csv results/s
 ```
 
 - `--tier tier1_6x6` (Sudoku only) puts every variant on a 6x6 board, for models that solve 4x4 perfectly.
+- `--tier tier2_simple` and `--tier tier2_diagonal` (Sudoku only) keep the 9x9 board but change the C2 rule: 1 and 2 may not be horizontal neighbours, or equal digits may not touch diagonally (anti-king). `tier2_frontier` is the anti-knight rule.
 - `--candidates engine` skips the solver: the engine builds a fixed pool of 8 candidates per puzzle (correct answers, old-rule decoys, near-miss errors) and the model only judges them and writes the SymVerify code.
 - Zebra `tier2_frontier` makes a new random 6-house x 5-attribute puzzle per seed, checked by an exact solver to have one solution (`engines/zebra_logic.py`). In C2 the houses stand in a circle; its decoys are the other solutions of the same clues read as a row.
 - Battleship `tier2_frontier` C2 is a wrap-around sea: ships may not touch across the edges either. Its 5 decoys per puzzle are other boards with the same row/column counts that are valid on a flat grid but touch across an edge; hints are only revealed where the solution and all decoys agree.
 - `run_symverify_ablation.py` runs Ablation 4 on the same pools: the raw SymVerify code vs the code after unit tests that use no answer key (it must run, reject a board that is invalid by construction, and reject a copy of an accepted board with one given fact broken); a failed test makes the model rewrite the code, up to 3 attempts. `--pass-givens` calls the code as `verify_solution(state, puzzle)` with the given cells, targets and hints, so the model does not copy them by hand. Summarize with `analyze_symverify_ablation.py`.
+- `analyze_rule_coverage.py` runs every saved anti-knight and anti-king checker and counts the ones that check the rule in only half of the directions.
+- `rejudge_unreadable.py` repairs judge replies that could not be read in files written before the judge retried them by itself.
 - `make_summary.py` rebuilds all result tables in `backend/results/summary/` (`TABLES.md` and CSVs). The findings are discussed in [`ANALYSIS.md`](ANALYSIS.md).
 - `--reasoning-effort` (default `low`) sets the same OpenRouter thinking level for every model and call. `--min-max-tokens` (default 8192) keeps long thinking from cutting off the answer.
 - `--budget-usd` stops starting new puzzles once the run has spent that much on the OpenRouter key.
 
 - Every candidate is saved (one JSON line per puzzle). Re-running a command resumes where it stopped.
-- **API errors** are retried twice, then left out of all metrics and reported as error rates. An unreadable model answer counts as wrong.
+- **API errors** are retried twice, then left out of all metrics and reported as error rates. An unreadable judge reply is asked again up to twice with the same prompt; if it stays unreadable it counts as a rejection. An unreadable solver answer counts as wrong.
 - **SymVerify** uses the LLM-written verifier as-is. It is never tested against the answer key and never replaced by the hand-written verifier, so formalization errors count against it. `sym_accepts_ref` and `sym_rejects_decoy` measure those errors for analysis only. LLM code runs in a separate process with a 5 s timeout per candidate.
 - **If a verifier accepts no candidate**, nothing is filtered, so the GV-Gap is 0. This rule is the same for the neural judge and SymVerify.

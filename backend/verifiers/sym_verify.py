@@ -412,6 +412,17 @@ class SymbolicVerifier:
                         f"C2 Anti-Knight Violation: '{val}' at ({r+1},{c+1}) and ({nr+1},{nc+1})"
                     )
 '''
+            elif is_c2 and tier == "tier2_diagonal":
+                code += '''
+    # 4. C2 Mechanic Shift: 9x9 Chess Anti-King Constraint
+    for r in range(size - 1):
+        for c in range(size):
+            for nc in (c - 1, c + 1):
+                if 0 <= nc < size and state[r][c] == state[r + 1][nc]:
+                    violations.append(
+                        f"C2 Anti-King Violation: '{state[r][c]}' at ({r+1},{c+1}) and ({r+2},{nc+1})"
+                    )
+'''
             elif is_c2:
                 code += '''
     # 4. Tier 1 C2 Mechanic Shift: Forbidden Horizontal {1, 2} Adjacency

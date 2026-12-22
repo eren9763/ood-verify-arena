@@ -92,7 +92,7 @@ def run_one(args: argparse.Namespace, variant: str, seed: int) -> Dict[str, Any]
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game", choices=list(ENGINES), required=True)
-    p.add_argument("--tier", choices=["tier1_standard", "tier1_6x6", "tier2_frontier", "tier2_simple"], required=True)
+    p.add_argument("--tier", choices=["tier1_standard", "tier1_6x6", "tier2_frontier", "tier2_simple", "tier2_diagonal"], required=True)
     p.add_argument("--variants", default="C2_mechanic,A_standard")
     p.add_argument("--seeds", default="0-39")
     p.add_argument("--provider", choices=PROVIDERS, default="opensource")

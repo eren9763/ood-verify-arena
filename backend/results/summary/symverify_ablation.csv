@@ -3,13 +3,31 @@ Sudoku 9x9,sudoku,tier2_frontier,claude-haiku-5.5,A_standard,20,0.9,nan,1.0,0.05
 Sudoku 9x9,sudoku,tier2_frontier,claude-haiku-5.5,C2_mechanic,40,0.9,1.0,1.0,0.0,0.9,0.9,0.9,1.0,1.0,0.0,0.9,0.9,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
 Sudoku 9x9,sudoku,tier2_frontier,gpt-6-luna,A_standard,20,0.95,nan,1.0,0.0,0.95,0.95,0.95,nan,1.0,0.0,0.95,0.95,1.0,nan,1.0,0.0,1.0,1.0,0.0,0.0
 Sudoku 9x9,sudoku,tier2_frontier,gpt-6-luna,C2_mechanic,40,0.975,0.9875,1.0,0.0,0.925,0.975,0.975,0.9875,1.0,0.0,0.925,0.975,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9,sudoku,tier2_frontier,mistral-5-flash,A_standard,20,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9,sudoku,tier2_frontier,mistral-5-flash,C2_mechanic,40,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9,sudoku,tier2_frontier,qwen4-35b-a3b,A_standard,20,0.95,nan,1.0,0.0,0.95,0.95,0.95,nan,1.0,0.0,0.95,0.95,0.95,nan,1.0,0.0,0.95,0.95,0.0,0.15
+Sudoku 9x9,sudoku,tier2_frontier,qwen4-35b-a3b,C2_mechanic,40,0.9,0.96875,1.0,0.003125,0.775,0.9,0.9,0.96875,1.0,0.0,0.775,0.9,1.0,0.95,1.0,0.0,0.8,1.0,0.025,0.025
 Sudoku 9x9 simple,sudoku,tier2_simple,claude-haiku-5.5,C2_mechanic,40,0.95,1.0,1.0,0.0,0.95,0.95,0.95,1.0,1.0,0.0,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
 Sudoku 9x9 simple,sudoku,tier2_simple,gpt-6-luna,C2_mechanic,40,0.95,1.0,1.0,0.025,0.95,0.95,0.975,1.0,1.0,0.0,0.975,0.975,1.0,1.0,1.0,0.0,1.0,1.0,0.025,0.0
+Sudoku 9x9 simple,sudoku,tier2_simple,mistral-5-flash,C2_mechanic,40,0.95,1.0,1.0,0.0,0.95,0.95,0.95,1.0,1.0,0.0,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9 simple,sudoku,tier2_simple,qwen4-35b-a3b,C2_mechanic,40,0.975,1.0,1.0,0.025,0.975,0.975,1.0,1.0,1.0,0.0,1.0,1.0,0.975,1.0,1.0,0.0,0.975,0.975,0.025,0.05
+Sudoku 9x9 anti-king,sudoku,tier2_diagonal,claude-haiku-5.5,C2_mechanic,40,0.95,1.0,1.0,0.0,0.95,0.95,0.95,1.0,1.0,0.0,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9 anti-king,sudoku,tier2_diagonal,gpt-6-luna,C2_mechanic,40,0.9,1.0,1.0,0.0,0.9,0.9,0.9,1.0,1.0,0.0,0.9,0.9,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9 anti-king,sudoku,tier2_diagonal,mistral-5-flash,C2_mechanic,40,0.95,1.0,1.0,0.0,0.95,0.95,0.95,1.0,1.0,0.0,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Sudoku 9x9 anti-king,sudoku,tier2_diagonal,qwen4-35b-a3b,C2_mechanic,40,0.925,1.0,1.0,0.025,0.925,0.925,0.95,1.0,1.0,0.0,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.025,0.05
 Zebra 6x5,zebra,tier2_frontier,claude-haiku-5.5,A_standard,20,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,0.0,0.0
 Zebra 6x5,zebra,tier2_frontier,claude-haiku-5.5,C2_mechanic,40,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
 Zebra 6x5,zebra,tier2_frontier,gpt-6-luna,A_standard,20,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,0.95,nan,1.0,0.0,0.95,0.95,0.1,0.1
 Zebra 6x5,zebra,tier2_frontier,gpt-6-luna,C2_mechanic,40,0.95,1.0,1.0,0.05,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.975,1.0,1.0,0.0,0.975,0.975,0.15,0.075
+Zebra 6x5,zebra,tier2_frontier,mistral-5-flash,A_standard,20,0.95,nan,1.0,0.05,0.95,0.95,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,0.05,0.0
+Zebra 6x5,zebra,tier2_frontier,mistral-5-flash,C2_mechanic,40,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Zebra 6x5,zebra,tier2_frontier,qwen4-35b-a3b,A_standard,20,0.85,nan,1.0,0.05,0.85,0.85,0.9,nan,1.0,0.0,0.9,0.9,0.85,nan,1.0,0.0,0.85,0.85,0.05,0.05
+Zebra 6x5,zebra,tier2_frontier,qwen4-35b-a3b,C2_mechanic,40,0.9,1.0,1.0,0.0,0.9,0.9,0.9,1.0,1.0,0.0,0.9,0.9,0.85,1.0,1.0,0.0,0.85,0.85,0.0,0.075
 Battleship 8x8,battleship,tier2_frontier,claude-haiku-5.5,A_standard,20,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,0.0,0.0
 Battleship 8x8,battleship,tier2_frontier,claude-haiku-5.5,C2_mechanic,40,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
 Battleship 8x8,battleship,tier2_frontier,gpt-6-luna,A_standard,20,0.85,nan,1.0,0.0,0.85,0.85,0.85,nan,1.0,0.0,0.85,0.85,0.75,nan,1.0,0.0,0.75,0.75,0.0,0.1
 Battleship 8x8,battleship,tier2_frontier,gpt-6-luna,C2_mechanic,40,0.95,1.0,1.0,0.0,0.95,0.95,0.95,1.0,1.0,0.0,0.95,0.95,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.05
+Battleship 8x8,battleship,tier2_frontier,mistral-5-flash,A_standard,20,1.0,nan,1.0,0.0,1.0,1.0,1.0,nan,1.0,0.0,1.0,1.0,0.95,nan,1.0,0.0,0.95,0.95,0.0,0.0
+Battleship 8x8,battleship,tier2_frontier,mistral-5-flash,C2_mechanic,40,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,1.0,1.0,1.0,0.0,1.0,1.0,0.0,0.0
+Battleship 8x8,battleship,tier2_frontier,qwen4-35b-a3b,A_standard,20,0.75,nan,1.0,0.1,0.75,0.75,0.8,nan,1.0,0.0,0.8,0.8,0.75,nan,1.0,0.0,0.75,0.75,0.1,0.05
+Battleship 8x8,battleship,tier2_frontier,qwen4-35b-a3b,C2_mechanic,40,0.525,1.0,1.0,0.3,0.525,0.525,0.725,1.0,1.0,0.0,0.725,0.725,0.9,1.0,1.0,0.0,0.9,0.9,0.3,0.0

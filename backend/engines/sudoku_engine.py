@@ -36,12 +36,17 @@ class SudokuEngine(BaseEngine):
     # tier2_simple (Sudoku only): the tier2 9x9 boards, but C2 uses the simple tier1 rule
     # (1 and 2 may not be horizontally adjacent) instead of anti-knight. Comparing it with
     # tier2_frontier C2 separates "harder rule" from "bigger board".
-    VALID_TIERS = BaseEngine.VALID_TIERS + ("tier1_6x6", "tier2_simple")
+    # tier2_diagonal (Sudoku only): the tier2 9x9 boards, but C2 is anti-king: equal digits may not
+    # touch diagonally. Like anti-knight it has to be checked all over the board, so it tests whether
+    # the anti-knight result holds for a second rule of that kind.
+    VALID_TIERS = BaseEngine.VALID_TIERS + ("tier1_6x6", "tier2_simple", "tier2_diagonal")
+    TIERS_9X9 = ("tier2_frontier", "tier2_simple", "tier2_diagonal")
+    C2_RULE_MODES = {"tier2_frontier": "anti_knight", "tier2_diagonal": "anti_king"}
 
     def _get_grid_config(
         self, variant: str, difficulty_tier: str
     ) -> Tuple[int, int, int, List[Any]]:
-        if difficulty_tier in ("tier2_frontier", "tier2_simple"):
+        if difficulty_tier in self.TIERS_9X9:
             if variant == "C1_isomorphic":
                 return 9, 3, 3, list(self.GREEK_9)
             return 9, 3, 3, [1, 2, 3, 4, 5, 6, 7, 8, 9]
@@ -117,6 +122,34 @@ class SudokuEngine(BaseEngine):
                                     }
                                 )
         return violations
+
+    # ---------- tier2_diagonal C2: 9x9 Anti-King Constraint ----------
+    @staticmethod
+    def _diagonal_pairs(grid: List[List[Any]]) -> List[Tuple[int, int, int, int]]:
+        """Diagonally touching cells (r, c, r + 1, c2) that hold the same value."""
+        n = len(grid)
+        return [
+            (r, c, r + 1, c + dc)
+            for r in range(n - 1)
+            for c in range(n)
+            for dc in (-1, 1)
+            if 0 <= c + dc < n and grid[r][c] is not None and grid[r][c] == grid[r + 1][c + dc]
+        ]
+
+    def _find_antiking_violations(self, grid: List[List[Any]], symbols: set) -> List[Dict[str, Any]]:
+        return [
+            {
+                "rule_type": "new_mechanic",
+                "code": "ANTI_KING_VIOLATION",
+                "message": (
+                    f"C2 Anti-King Violation: Identical value '{grid[r][c]}' in diagonally touching cells "
+                    f"({r + 1}, {c + 1}) and ({r2 + 1}, {c2 + 1})."
+                ),
+                "coordinates": [[r, c], [r2, c2]],
+            }
+            for r, c, r2, c2 in self._diagonal_pairs(grid)
+            if grid[r][c] in symbols
+        ]
 
     def _generate_tier2_9x9(
         self, variant: str, symbols: List[Any], rng: random.Random
@@ -217,10 +250,12 @@ class SudokuEngine(BaseEngine):
         rng: random.Random,
         limit: int,
         forbid_12: bool = False,
+        forbid_diag: bool = False,
     ) -> List[List[List[int]]]:
         """
         Bitmask Sudoku solver (most-constrained cell first, shuffled candidate order). Returns up to
-        `limit` completions of `grid`. With forbid_12, a 1 and a 2 may not be horizontally adjacent.
+        `limit` completions of `grid`. With forbid_12, a 1 and a 2 may not be horizontally adjacent;
+        with forbid_diag, equal digits may not touch diagonally.
         """
         board = [row[:] for row in grid]
         rows, cols, boxes = [0] * 9, [0] * 9, [0] * 9
@@ -241,6 +276,13 @@ class SudokuEngine(BaseEngine):
             if forbid_12:
                 neighbors = {board[r][c - 1] if c > 0 else None, board[r][c + 1] if c < 8 else None}
                 vals = [v for v in vals if not (v == 1 and 2 in neighbors) and not (v == 2 and 1 in neighbors)]
+            if forbid_diag:
+                touching = {
+                    board[r + dr][c + dc]
+                    for dr in (-1, 1) for dc in (-1, 1)
+                    if 0 <= r + dr < 9 and 0 <= c + dc < 9
+                }
+                vals = [v for v in vals if v not in touching]
             return vals
 
         def search() -> None:
@@ -298,6 +340,28 @@ class SudokuEngine(BaseEngine):
             if len(decoys) >= 5:
                 return solution, clues, rng.sample(decoys, 5)
         raise RuntimeError("Could not build a tier2_simple C2 puzzle with five decoys")
+
+    def _generate_9x9_diagonal_c2(
+        self, rng: random.Random
+    ) -> Tuple[List[List[Any]], List[List[Any]], List[List[List[Any]]]]:
+        """
+        tier2_diagonal C2: a random 9x9 solution where no equal digits touch diagonally, 27 clues, and
+        five distinct old-rule decoys: other standard completions of the same clues that break the rule
+        in 5 to 15 places, the same range as the anti-knight decoys.
+        """
+        empty: List[List[Optional[int]]] = [[None] * 9 for _ in range(9)]
+        for _ in range(200):
+            solution = self._solve_9x9(empty, rng, limit=1, forbid_diag=True)[0]
+            coords = [(r, c) for r in range(9) for c in range(9)]
+            rng.shuffle(coords)
+            clues: List[List[Optional[int]]] = [[None] * 9 for _ in range(9)]
+            for r, c in coords[:27]:
+                clues[r][c] = solution[r][c]
+            completions = self._solve_9x9(clues, rng, limit=300)
+            decoys = [g for g in completions if 5 <= len(self._diagonal_pairs(g)) <= 15]
+            if len(decoys) >= 5:
+                return solution, clues, rng.sample(decoys, 5)
+        raise RuntimeError("Could not build a tier2_diagonal C2 puzzle with five decoys")
 
     def _solve_tier1_grid(
         self,
@@ -405,9 +469,11 @@ class SudokuEngine(BaseEngine):
         rng = random.Random(seed)
         size, box_r, box_c, symbols = self._get_grid_config(variant, difficulty_tier)
 
-        if difficulty_tier in ("tier2_frontier", "tier2_simple"):
+        if difficulty_tier in self.TIERS_9X9:
             if difficulty_tier == "tier2_simple" and variant == "C2_mechanic":
                 solution, clues_grid, decoy_list = self._generate_9x9_simple_c2(rng)
+            elif difficulty_tier == "tier2_diagonal" and variant == "C2_mechanic":
+                solution, clues_grid, decoy_list = self._generate_9x9_diagonal_c2(rng)
             else:
                 solution, clues_grid, decoy_list = self._generate_tier2_9x9(
                     variant, symbols, rng
@@ -463,6 +529,17 @@ class SudokuEngine(BaseEngine):
                         "next to each other (a 1 directly left or right of a 2 is strictly forbidden)."
                     ),
                     "mechanic_shift_summary": "Rule Shift: Numbers 1 and 2 CANNOT be horizontally adjacent in any row.",
+                }
+            elif difficulty_tier == "tier2_diagonal" and variant == "C2_mechanic":
+                variant_meta = {
+                    "title": "9x9 Anti-King OOD Sudoku",
+                    "variant_label": "Tier 2 • Version C2 (UE - Anti-King Rule Shift)",
+                    "rules_text": (
+                        "Fill the 9x9 grid with digits 1-9 so every row, column, and 3x3 box contains 1-9 once. "
+                        "NEW MECHANIC SHIFT (ANTI-KING CONSTRAINT): No two cells that touch diagonally "
+                        "(|r1-r2| == 1 and |c1-c2| == 1) may contain the SAME digit!"
+                    ),
+                    "mechanic_shift_summary": "Rule Shift: Chess Anti-King constraint — identical digits cannot touch diagonally.",
                 }
         else:
             empty_grid: List[List[Any]] = [[None for _ in range(size)] for _ in range(size)]
@@ -576,7 +653,7 @@ class SudokuEngine(BaseEngine):
             "game": "sudoku",
             "variant": variant,
             "difficulty_tier": difficulty_tier,
-            "c2_rule_mode": "anti_knight" if difficulty_tier == "tier2_frontier" else "forbidden_1_2_row",
+            "c2_rule_mode": self.C2_RULE_MODES.get(difficulty_tier, "forbidden_1_2_row"),
             "seed": seed,
             "size": size,
             "box_rows": box_r,
@@ -587,7 +664,7 @@ class SudokuEngine(BaseEngine):
             "old_rule_decoy_solution": decoy_solution,
             # All distinct decoys (tier2 C2 has five; tier1 C2 has one).
             "old_rule_decoy_solutions": (
-                decoy_list if difficulty_tier in ("tier2_frontier", "tier2_simple")
+                decoy_list if difficulty_tier in self.TIERS_9X9
                 else ([decoy_solution] if decoy_solution is not None else None)
             ),
             "title": variant_meta["title"],
@@ -739,6 +816,8 @@ class SudokuEngine(BaseEngine):
         if variant == "C2_mechanic":
             if tier == "tier2_frontier":
                 c2_violations = self._find_antiknight_violations(grid, size, symbols)
+            elif tier == "tier2_diagonal":
+                c2_violations = self._find_antiking_violations(grid, symbols)
             else:
                 c2_violations = self._find_t1_c2_violations(grid, size)
             violations.extend(c2_violations)
@@ -812,6 +891,8 @@ class SudokuEngine(BaseEngine):
         c2_desc = (
             "Anti-Knight move separation"
             if tier == "tier2_frontier"
+            else "Anti-King diagonal separation"
+            if tier == "tier2_diagonal"
             else "horizontal {1,2} separation"
         )
 
