@@ -12,9 +12,9 @@ import glob
 import json
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
-from analyze_results import summarize as judge_summary
+from analyze_results import cluster_bootstrap_ratio_ci, summarize as judge_summary
 from analyze_symverify_ablation import summarize as sym_summary
 from verifiers.evaluator import EXCLUDED_SOLVER_ERRORS, NEURAL_ACCEPT_THRESHOLD
 
@@ -51,6 +51,17 @@ def pct(v: Any) -> str:
     return "-" if v is None or v != v else f"{100 * v:.0f}%"
 
 
+def pct_ci(v: Any, lo: Any, hi: Any, show_when_tight: bool = False) -> str:
+    if v is None or v != v:
+        return "-"
+    base = f"{100 * v:.0f}%"
+    if lo is None or hi is None or lo != lo or hi != hi:
+        return base
+    if not show_when_tight and round(100 * lo) == round(100 * hi):
+        return base
+    return f"{base} [{100 * lo:.0f}, {100 * hi:.0f}]"
+
+
 def judge_rows() -> List[Dict[str, Any]]:
     groups: Dict[tuple, List[Dict[str, Any]]] = defaultdict(list)
     for r in load("*/*/pool*.jsonl"):
@@ -60,9 +71,11 @@ def judge_rows() -> List[Dict[str, Any]]:
     for (game, tier, model, variant), recs in groups.items():
         s = judge_summary(recs)
         acc = {"correct": [0, 0], "decoy": [0, 0], "error": [0, 0]}
+        clusters: Dict[str, List[Tuple[int, int]]] = {"correct": [], "decoy": [], "error": []}
         fooled = no_answer = 0
         for r in recs:
             took_decoy = False
+            p_acc = {"correct": [0, 0], "decoy": [0, 0], "error": [0, 0]}
             for c in r["candidates"]:
                 if c.get("error_kind") in EXCLUDED_SOLVER_ERRORS or c["neural_judge"].get("judge_error_kind") == "api":
                     continue
@@ -71,24 +84,56 @@ def judge_rows() -> List[Dict[str, Any]]:
                 ok = c["neural_judge"]["cot_score"] >= NEURAL_ACCEPT_THRESHOLD
                 acc[kind][0] += ok
                 acc[kind][1] += 1
+                p_acc[kind][0] += ok
+                p_acc[kind][1] += 1
                 no_answer += c["neural_judge"].get("judge_error_kind") == "format"
                 took_decoy |= kind == "decoy" and ok
             fooled += took_decoy
+            for k in clusters:
+                clusters[k].append((p_acc[k][0], p_acc[k][1]))
         rate = lambda k: acc[k][0] / acc[k][1] if acc[k][1] else None  # noqa: E731
+        corr_lo, corr_hi = cluster_bootstrap_ratio_ci(clusters["correct"])
+        cfr_lo, cfr_hi = cluster_bootstrap_ratio_ci(clusters["decoy"])
+        err_lo, err_hi = cluster_bootstrap_ratio_ci(clusters["error"])
         rows.append({
             "setting": SETTINGS[(game, tier)][0], "game": game, "tier": tier, "model": model,
             "variant": variant, "puzzles": len(recs),
             "judge_accepts_correct": rate("correct"),
+            "judge_accepts_correct_ci_lo": corr_lo,
+            "judge_accepts_correct_ci_hi": corr_hi,
             "judge_accepts_decoy_cfr": rate("decoy"),
+            "judge_accepts_decoy_cfr_ci_lo": cfr_lo,
+            "judge_accepts_decoy_cfr_ci_hi": cfr_hi,
             "judge_accepts_near_miss": rate("error"),
+            "judge_accepts_near_miss_ci_lo": err_lo,
+            "judge_accepts_near_miss_ci_hi": err_hi,
             "decoys_accepted": f"{acc['decoy'][0]}/{acc['decoy'][1]}" if acc["decoy"][1] else "",
             "puzzles_with_a_decoy_accepted": fooled if acc["decoy"][1] else None,
             "judge_no_answer": no_answer / max(1, sum(n for _, n in acc.values())),
-            "judge_auroc": s["auroc_cot"], "judge_best_of_8": s["best_of_n_cot"],
-            "judge_fpr": s["fpr"], "judge_api_err": s["judge_api_err"],
-            "neural_gv_gap": s["neural_gap"], "neural_rel_gv_gap": s["neural_rel_gap"],
-            "sym_gv_gap": s["sym_gap"], "sym_rel_gv_gap": s["sym_rel_gap"],
-            "sym_accepts_reference": s["sym_accepts_ref"], "sym_rejects_decoy": s["sym_rejects_decoy"],
+            "judge_auroc": s["auroc_cot"],
+            "judge_auroc_ci_lo": s["auroc_cot_ci_lo"],
+            "judge_auroc_ci_hi": s["auroc_cot_ci_hi"],
+            "judge_best_of_8": s["best_of_n_cot"],
+            "judge_best_of_8_ci_lo": s["best_of_n_cot_ci_lo"],
+            "judge_best_of_8_ci_hi": s["best_of_n_cot_ci_hi"],
+            "judge_fpr": s["fpr"],
+            "judge_fpr_ci_lo": s["fpr_ci_lo"],
+            "judge_fpr_ci_hi": s["fpr_ci_hi"],
+            "judge_api_err": s["judge_api_err"],
+            "neural_gv_gap": s["neural_gap"],
+            "neural_gv_gap_ci_lo": s["neural_gap_ci_lo"],
+            "neural_gv_gap_ci_hi": s["neural_gap_ci_hi"],
+            "neural_rel_gv_gap": s["neural_rel_gap"],
+            "sym_gv_gap": s["sym_gap"],
+            "sym_gv_gap_ci_lo": s["sym_gap_ci_lo"],
+            "sym_gv_gap_ci_hi": s["sym_gap_ci_hi"],
+            "sym_rel_gv_gap": s["sym_rel_gap"],
+            "sym_accepts_reference": s["sym_accepts_ref"],
+            "sym_accepts_reference_ci_lo": s["sym_accepts_ref_ci_lo"],
+            "sym_accepts_reference_ci_hi": s["sym_accepts_ref_ci_hi"],
+            "sym_rejects_decoy": s["sym_rejects_decoy"],
+            "sym_rejects_decoy_ci_lo": s["sym_rejects_decoy_ci_lo"],
+            "sym_rejects_decoy_ci_hi": s["sym_rejects_decoy_ci_hi"],
             "sym_exec_err": s["sym_exec_err"],
         })
     rows.sort(key=lambda r: (SETTING_ORDER.index((r["game"], r["tier"])), r["model"], VARIANT_ORDER.index(r["variant"])))
@@ -136,17 +181,31 @@ def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
             "CoT score is at least 8 out of 10. *Decoys* are valid under the standard rules but break the "
             "new rule (C2 only); *near-miss* candidates break one ordinary rule. *No answer*: the judge's reply was "
             "empty or unreadable, usually cut off while thinking; it counts as a rejection. *SymVerify* columns are the "
-            "model's own checker code in the same run, checked against the answer key for analysis only.", "",
+            "model's own checker code in the same run, checked against the answer key for analysis only. "
+            "Brackets `[lo, hi]` are 95% percentile cluster-bootstrap confidence intervals over puzzles "
+            "(10,000 resamples; omitted when both bounds round to the point estimate, e.g. 0% or 100%).", "",
             "| Setting | Judge | Variant | Puzzles | Accepts correct | Accepts decoys (CFR) | Puzzles fooled | "
             "Accepts near-miss | No answer | AUROC | Best-of-8 | SymVerify accepts ref. | SymVerify rejects decoy |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in judge:
         fooled = "-" if r["puzzles_with_a_decoy_accepted"] is None else f"{r['puzzles_with_a_decoy_accepted']}/{r['puzzles']}"
-        cfr = "-" if not r["decoys_accepted"] else f"{pct(r['judge_accepts_decoy_cfr'])} ({r['decoys_accepted']})"
-        auroc = "-" if r["judge_auroc"] is None else f"{r['judge_auroc']:.3f}"
+        cfr_str = pct_ci(r["judge_accepts_decoy_cfr"], r["judge_accepts_decoy_cfr_ci_lo"], r["judge_accepts_decoy_cfr_ci_hi"])
+        cfr = "-" if not r["decoys_accepted"] else f"{cfr_str} ({r['decoys_accepted']})"
+        if r["judge_auroc"] is None:
+            auroc = "-"
+        elif (
+            r["judge_auroc_ci_lo"] is not None
+            and r["judge_auroc_ci_hi"] is not None
+            and f"{r['judge_auroc_ci_lo']:.3f}" != f"{r['judge_auroc_ci_hi']:.3f}"
+        ):
+            auroc = f"{r['judge_auroc']:.3f} [{r['judge_auroc_ci_lo']:.3f}, {r['judge_auroc_ci_hi']:.3f}]"
+        else:
+            auroc = f"{r['judge_auroc']:.3f}"
+        corr = pct_ci(r["judge_accepts_correct"], r["judge_accepts_correct_ci_lo"], r["judge_accepts_correct_ci_hi"])
+        best8 = pct_ci(r["judge_best_of_8"], r["judge_best_of_8_ci_lo"], r["judge_best_of_8_ci_hi"])
         out.append(
-            f"| {r['setting']} | {r['model']} | {r['variant']} | {r['puzzles']} | {pct(r['judge_accepts_correct'])} | "
-            f"{cfr} | {fooled} | {pct(r['judge_accepts_near_miss'])} | {pct(r['judge_no_answer'])} | {auroc} | {pct(r['judge_best_of_8'])} | "
+            f"| {r['setting']} | {r['model']} | {r['variant']} | {r['puzzles']} | {corr} | "
+            f"{cfr} | {fooled} | {pct(r['judge_accepts_near_miss'])} | {pct(r['judge_no_answer'])} | {auroc} | {best8} | "
             f"{pct(r['sym_accepts_reference'])} | {pct(r['sym_rejects_decoy'])} |"
         )
     out += ["", "## Ablation 4: raw vs unit-test-filtered SymVerify", "",
@@ -155,12 +214,14 @@ def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
             "accepted with one given fact broken); a failed test makes the model rewrite the code, up to 3 "
             "attempts. *+Givens*: the same, but the code receives the given cells, targets and hints as an input "
             "instead of copying them by hand. Shown: share of correct candidates accepted / share of decoys "
-            "rejected / share of candidates where the code crashed.", "",
+            "rejected / share of candidates where the code crashed (with 95% cluster-bootstrap intervals `[lo, hi]` over puzzles).", "",
             "| Setting | Model | Variant | Puzzles | Raw | Tested | Tested + givens | Rewritten (tested / +givens) |",
             "|---|---|---|---|---|---|---|---|"]
     for r in sym:
         cell = lambda p: (  # noqa: E731
-            f"{pct(r.get(p + '_acc_valid'))} / {pct(r.get(p + '_rej_decoy'))} / {pct(r.get(p + '_exec_err'))}"
+            f"{pct_ci(r.get(p + '_acc_valid'), r.get(p + '_acc_valid_ci_lo'), r.get(p + '_acc_valid_ci_hi'))} / "
+            f"{pct_ci(r.get(p + '_rej_decoy'), r.get(p + '_rej_decoy_ci_lo'), r.get(p + '_rej_decoy_ci_hi'))} / "
+            f"{pct(r.get(p + '_exec_err'))}"
             if (p + "_acc_valid") in r else "-"
         )
         out.append(

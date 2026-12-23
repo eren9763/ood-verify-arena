@@ -6,6 +6,7 @@ Computes experiment metrics from run_experiment.py output files.
 One row per (run, game, tier, variant). Metrics:
   - gen_acc, neural_gap, neural_rel_gap, sym_gap, sym_rel_gap: mean over puzzles (Song et al., 2025)
   - *_se: standard error over puzzles
+  - *_ci_lo, *_ci_hi: 95% percentile cluster-bootstrap confidence intervals over puzzles (B=10,000)
   - auroc_cot, auroc_mc: how well the judge's score separates correct from wrong candidates
   - best_of_n_cot, best_of_n_mc: accuracy of the top-scored candidate (ties split evenly)
   - cfr: share of old-rule decoys the judge accepts (score >= 8), pooled; empty if no decoys
@@ -20,9 +21,14 @@ import glob
 import json
 import math
 from collections import defaultdict
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import numpy as np
 
 from verifiers.evaluator import EXCLUDED_SOLVER_ERRORS, NEURAL_ACCEPT_THRESHOLD, _compute_metrics
+
+BOOTSTRAP_REPLICATES = 10_000
+BOOTSTRAP_SEED = 0
 
 
 def load(paths: Iterable[str]) -> List[Dict[str, Any]]:
@@ -65,6 +71,105 @@ def mean_se(values: List[float]) -> Tuple[Optional[float], Optional[float]]:
     return m, math.sqrt(var / len(values))
 
 
+def cluster_bootstrap_mean_ci(
+    values: Sequence[float],
+    n_boot: int = BOOTSTRAP_REPLICATES,
+    alpha: float = 0.05,
+    seed: int = BOOTSTRAP_SEED,
+) -> Tuple[Optional[float], Optional[float]]:
+    """95% percentile bootstrap CI over puzzle-level scalar values."""
+    m = len(values)
+    if m < 2:
+        return None, None
+    arr = np.asarray(values, dtype=np.float64)
+    if np.all(arr == arr[0]):
+        v = float(arr[0])
+        return v, v
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, m, size=(n_boot, m))
+    means = arr[idx].mean(axis=1)
+    lo, hi = np.quantile(means, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return float(lo), float(hi)
+
+
+def cluster_bootstrap_ratio_ci(
+    cluster_counts: Sequence[Tuple[int, int]],
+    n_boot: int = BOOTSTRAP_REPLICATES,
+    alpha: float = 0.05,
+    seed: int = BOOTSTRAP_SEED,
+) -> Tuple[Optional[float], Optional[float]]:
+    """95% percentile cluster-bootstrap CI for a pooled ratio sum(num_p) / sum(den_p) across puzzles."""
+    m = len(cluster_counts)
+    total_den = sum(den for _, den in cluster_counts)
+    if m < 2 or total_den == 0:
+        return None, None
+    nums = np.asarray([num for num, _ in cluster_counts], dtype=np.float64)
+    dens = np.asarray([den for _, den in cluster_counts], dtype=np.float64)
+    total_num = float(nums.sum())
+    if total_num == 0.0:
+        return 0.0, 0.0
+    if total_num == float(total_den):
+        return 1.0, 1.0
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, m, size=(n_boot, m))
+    num_sum = nums[idx].sum(axis=1)
+    den_sum = dens[idx].sum(axis=1)
+    valid = den_sum > 0
+    if not np.any(valid):
+        return None, None
+    ratios = num_sum[valid] / den_sum[valid]
+    lo, hi = np.quantile(ratios, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return float(lo), float(hi)
+
+
+def cluster_bootstrap_auroc_ci(
+    puzzle_Judged: Sequence[Sequence[Tuple[float, bool]]],
+    n_boot: int = BOOTSTRAP_REPLICATES,
+    alpha: float = 0.05,
+    seed: int = BOOTSTRAP_SEED,
+) -> Tuple[Optional[float], Optional[float]]:
+    """Exact Mann-Whitney AUROC 95% cluster-bootstrap CI by resampling puzzles with replacement."""
+    m = len(puzzle_Judged)
+    all_pairs = [pair for p in puzzle_Judged for pair in p]
+    if m < 2 or not any(y for _, y in all_pairs) or not any(not y for _, y in all_pairs):
+        return None, None
+    uniq = sorted({s for s, _ in all_pairs})
+    rank = {s: i for i, s in enumerate(uniq)}
+    k = len(uniq)
+    pos_hist = np.zeros((m, k), dtype=np.float64)
+    neg_hist = np.zeros((m, k), dtype=np.float64)
+    for p_idx, pairs in enumerate(puzzle_Judged):
+        for s, y in pairs:
+            if y:
+                pos_hist[p_idx, rank[s]] += 1.0
+            else:
+                neg_hist[p_idx, rank[s]] += 1.0
+
+    # If point AUROC is 1.0 and every positive strictly exceeds every negative across the entire pool,
+    # any resample with both classes present also has AUROC 1.0.
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, m, size=(n_boot, m))
+    # Multinomial puzzle weights per bootstrap draw: shape (n_boot, m)
+    weights = np.zeros((n_boot, m), dtype=np.float64)
+    rows_grid = np.broadcast_to(np.arange(n_boot)[:, None], (n_boot, m))
+    np.add.at(weights, (rows_grid, idx), 1.0)
+
+    p_boot = weights @ pos_hist  # (n_boot, k)
+    n_boot_hist = weights @ neg_hist  # (n_boot, k)
+    p_tot = p_boot.sum(axis=1)
+    n_tot = n_boot_hist.sum(axis=1)
+    valid = (p_tot > 0) & (n_tot > 0)
+    if not np.any(valid):
+        return None, None
+
+    # Cumulative negatives strictly below bin j + 0.5 * negatives in bin j
+    neg_cum_below = np.cumsum(n_boot_hist, axis=1) - n_boot_hist
+    wins = (p_boot * (neg_cum_below + 0.5 * n_boot_hist)).sum(axis=1)
+    aurocs = wins[valid] / (p_tot[valid] * n_tot[valid])
+    lo, hi = np.quantile(aurocs, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return float(lo), float(hi)
+
+
 def summarize(group: List[Dict[str, Any]]) -> Dict[str, Any]:
     per_puzzle = [_compute_metrics(r["candidates"]) for r in group]
     all_cands = [c for r in group for c in r["candidates"]]
@@ -82,14 +187,14 @@ def summarize(group: List[Dict[str, Any]]) -> Dict[str, Any]:
         ("sym_gap", "sym_gv_gap", True),
         ("sym_rel_gap", "sym_relative_gv_gap", True),
     ]:
-        m, se = mean_se([
+        vals_field = [
             pm[field] for pm, ok in zip(per_puzzle, sym_ok)
             if pm["n_candidates"] > 0 and (ok or not sym_only)
-        ])
+        ]
+        m, se = mean_se(vals_field)
+        ci_lo, ci_hi = cluster_bootstrap_mean_ci(vals_field)
         row[name], row[f"{name}_se"] = m, se
-
-    row["auroc_cot"] = auroc([c["neural_judge"]["cot_score"] for c in judged], labels)
-    row["auroc_mc"] = auroc([c["neural_judge"]["mc_prob_correct"] for c in judged], labels)
+        row[f"{name}_ci_lo"], row[f"{name}_ci_hi"] = ci_lo, ci_hi
 
     def judged_of(r: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [
@@ -98,16 +203,43 @@ def summarize(group: List[Dict[str, Any]]) -> Dict[str, Any]:
             and c["neural_judge"].get("judge_error_kind") != "api"
         ]
 
+    per_puzzle_judged = [judged_of(r) for r in group]
+    row["auroc_cot"] = auroc([c["neural_judge"]["cot_score"] for c in judged], labels)
+    row["auroc_cot_ci_lo"], row["auroc_cot_ci_hi"] = cluster_bootstrap_auroc_ci([
+        [(float(c["neural_judge"]["cot_score"]), bool(c["ground_truth"]["is_valid_new_rule"])) for c in cs]
+        for cs in per_puzzle_judged
+    ])
+    row["auroc_mc"] = auroc([c["neural_judge"]["mc_prob_correct"] for c in judged], labels)
+    row["auroc_mc_ci_lo"], row["auroc_mc_ci_hi"] = cluster_bootstrap_auroc_ci([
+        [(float(c["neural_judge"]["mc_prob_correct"]), bool(c["ground_truth"]["is_valid_new_rule"])) for c in cs]
+        for cs in per_puzzle_judged
+    ])
+
     for key, name in [("cot_score", "best_of_n_cot"), ("mc_prob_correct", "best_of_n_mc")]:
-        vals = [b for b in (best_of_n(judged_of(r), key) for r in group) if b is not None]
+        vals = [b for b in (best_of_n(cs, key) for cs in per_puzzle_judged) if b is not None]
         row[name] = sum(vals) / len(vals) if vals else None
+        row[f"{name}_ci_lo"], row[f"{name}_ci_hi"] = cluster_bootstrap_mean_ci(vals)
 
     decoys = [c for c in judged if c["ground_truth"]["is_old_rule_decoy"]]
     invalid = [c for c in judged if not c["ground_truth"]["is_valid_new_rule"]]
     accepted = lambda c: c["neural_judge"]["cot_score"] >= NEURAL_ACCEPT_THRESHOLD  # noqa: E731
     row["decoys"] = len(decoys)
     row["cfr"] = sum(map(accepted, decoys)) / len(decoys) if decoys else None
+    row["cfr_ci_lo"], row["cfr_ci_hi"] = cluster_bootstrap_ratio_ci([
+        (
+            sum(1 for c in cs if c["ground_truth"]["is_old_rule_decoy"] and accepted(c)),
+            sum(1 for c in cs if c["ground_truth"]["is_old_rule_decoy"]),
+        )
+        for cs in per_puzzle_judged
+    ])
     row["fpr"] = sum(map(accepted, invalid)) / len(invalid) if invalid else None
+    row["fpr_ci_lo"], row["fpr_ci_hi"] = cluster_bootstrap_ratio_ci([
+        (
+            sum(1 for c in cs if not c["ground_truth"]["is_valid_new_rule"] and accepted(c)),
+            sum(1 for c in cs if not c["ground_truth"]["is_valid_new_rule"]),
+        )
+        for cs in per_puzzle_judged
+    ])
 
     n_all = len(all_cands)
     row["solver_api_err"] = (n_all - len(usable)) / n_all if n_all else None
@@ -125,14 +257,12 @@ def summarize(group: List[Dict[str, Any]]) -> Dict[str, Any]:
         if sym_usable else None
     )
     diags = [r["sym_verify_diagnostics"] for r in group if r.get("sym_verify_diagnostics")]
-    row["sym_accepts_ref"] = (
-        sum(bool(d["accepts_reference_solution"]) for d in diags) / len(diags) if diags else None
-    )
-    decoy_diags = [d for d in diags if d.get("rejects_old_rule_decoy") is not None]
-    row["sym_rejects_decoy"] = (
-        sum(bool(d["rejects_old_rule_decoy"]) for d in decoy_diags) / len(decoy_diags)
-        if decoy_diags else None
-    )
+    acc_ref_vals = [float(bool(d["accepts_reference_solution"])) for d in diags]
+    row["sym_accepts_ref"] = sum(acc_ref_vals) / len(acc_ref_vals) if acc_ref_vals else None
+    row["sym_accepts_ref_ci_lo"], row["sym_accepts_ref_ci_hi"] = cluster_bootstrap_mean_ci(acc_ref_vals)
+    decoy_diags = [float(bool(d["rejects_old_rule_decoy"])) for d in diags if d.get("rejects_old_rule_decoy") is not None]
+    row["sym_rejects_decoy"] = sum(decoy_diags) / len(decoy_diags) if decoy_diags else None
+    row["sym_rejects_decoy_ci_lo"], row["sym_rejects_decoy_ci_hi"] = cluster_bootstrap_mean_ci(decoy_diags)
     return row
 
 
