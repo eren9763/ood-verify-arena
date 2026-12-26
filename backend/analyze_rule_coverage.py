@@ -79,11 +79,14 @@ def main() -> None:
                     run, model = ("tested + givens" if r.get("pass_givens") else "tested"), r["model"]
                 else:
                     code, run, model = r["sym_verify_code"], "main run", r["judge"]
-                givens = SymbolicVerifier.public_inputs(p) if run == "tested + givens" else None
+                level = (r.get("reasoning") or {}).get("effort", "none")
+                if level != "low":
+                    run += f" ({level})"
+                givens = SymbolicVerifier.public_inputs(p) if r.get("pass_givens") else None
                 table[(tier, model.split("/")[-1], run)][classify(code, p, givens)] += 1
     for key, c in sorted(table.items()):
         n = sum(c.values())
-        print(f"{key[0]:15s} {key[1]:18s} {key[2]:16s} n={n:3d}  half the directions: {c['half']:2d} ({100 * c['half'] / n:.0f}%)  {dict(c)}")
+        print(f"{key[0]:15s} {key[1]:18s} {key[2]:22s} n={n:3d}  half the directions: {c['half']:2d} ({100 * c['half'] / n:.0f}%)  {dict(c)}")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,8 @@ Example (Qwen3.5-9B through OpenRouter, self-verification, Sudoku pilot):
         --solver-provider opensource --solver-model qwen/qwen3.5-9b
 
 Each model gets its own file, by default
-results/experiments/<game>/<tier>/<solver>[__judge-<judge>].jsonl. Re-running the same command
+results/experiments/<game>/<tier>/<solver>[__judge-<judge>].jsonl (pool__<model> for
+--candidates engine; a reasoning effort other than "low" is added to the name). Re-running the same command
 skips puzzles already in that file, so an interrupted run can be resumed. Compute metrics with
 analyze_results.py.
 """
@@ -94,6 +95,8 @@ def done_keys(out_path: Path) -> Set[Tuple[str, str, str, int]]:
             if not line:
                 continue
             rec = json.loads(line)
+            if rec.get("reasoning") != MultiProviderLLMRouter.openrouter_reasoning:
+                raise SystemExit(f"{out_path} holds runs with reasoning {rec.get('reasoning')}. Use another --out.")
             keys.add((rec["game"], rec["variant"], rec["difficulty_tier"], int(rec["seed"])))
     return keys
 
@@ -142,6 +145,7 @@ def run_one(args: argparse.Namespace, cfg: ProviderConfig, variant: str, seed: i
         "metrics": ev["metrics"],
         "sym_verify_source": ev["sym_verify_source"],
         "sym_verify_code": ev["sym_verify_code"],
+        "sym_verify_usage": ev["sym_verify_usage"],
         "sym_verify_diagnostics": diagnostics,
         "candidates": candidates,
         "puzzle_state": puzzle_state,
@@ -197,11 +201,12 @@ def main() -> None:
     MultiProviderLLMRouter.request_timeout_s = args.timeout
 
     if args.out is None:
-        name = slug(args.solver_model)
+        level = "" if args.reasoning_effort == "low" else f"_{args.reasoning_effort}"  # one file per level
+        name = slug(args.solver_model) + level
         if args.judge_model and args.judge_model != args.solver_model:
             name += f"__judge-{slug(args.judge_model)}"
         if args.candidates == "engine":
-            name = f"pool__{slug(args.judge_model or args.solver_model)}"
+            name = f"pool{level}__{slug(args.judge_model or args.solver_model)}"
         args.out = str(BACKEND_DIR / "results" / "experiments" / args.game / args.tier / f"{name}.jsonl")
 
     cross = args.judge_provider is not None or args.judge_model is not None

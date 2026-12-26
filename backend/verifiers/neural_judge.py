@@ -3,7 +3,7 @@ import random
 from typing import Any, Dict, Optional
 
 from engines import BattleshipEngine, SudokuEngine, ZebraEngine
-from verifiers.llm_router import MultiProviderLLMRouter, _is_reasoning_model, extract_json_payload
+from verifiers.llm_router import MultiProviderLLMRouter, _is_reasoning_model, add_usage, extract_json_payload
 
 _JUDGE_ENGINES = {
     "sudoku": SudokuEngine(),
@@ -90,10 +90,14 @@ class NeuralJudge:
                     "judge_error_kind": "config",
                     "raw_judge_response": f"[JUDGE_CONFIG_ERROR] {err}",
                 }
+            usage: Optional[Dict[str, Any]] = None  # all attempts together
             for attempt in range(1, self.max_format_attempts + 1):
                 try:
-                    return {**self._evaluate_live_llm(puzzle_state, candidate), "judge_attempts": attempt}
+                    res = self._evaluate_live_llm(puzzle_state, candidate)
+                    usage = add_usage(usage, res.pop("telemetry"))
+                    return {**res, "judge_attempts": attempt, "judge_usage": usage}
                 except Exception as exc:
+                    usage = add_usage(usage, getattr(exc, "_judge_telemetry", {}))
                     err_str = f"{type(exc).__name__}: {str(exc)}"
                     raw_attached = getattr(exc, "_raw_judge_response", None)
                     # A parse failure carries the judge's raw text; anything else is a request failure.
@@ -108,6 +112,7 @@ class NeuralJudge:
                     "is_verdict_correct": False,
                     "judge_error_kind": kind,
                     "judge_attempts": attempt,
+                    "judge_usage": usage,
                     "raw_judge_response": raw_attached if raw_attached is not None else f"[JUDGE_API_ERROR] {err_str}",
                 }
 
@@ -190,9 +195,11 @@ class NeuralJudge:
                 "judge_prompt_tokens": tel.get("prompt_tokens"),
                 "judge_completion_tokens": tel.get("completion_tokens"),
                 "raw_judge_response": raw,
+                "telemetry": tel,
             }
         except Exception as parse_exc:
             setattr(parse_exc, "_raw_judge_response", raw)
+            setattr(parse_exc, "_judge_telemetry", tel)
             raise parse_exc
 
     def _evaluate_simulated(

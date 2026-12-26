@@ -52,6 +52,9 @@ def run_one(args: argparse.Namespace, variant: str, seed: int) -> Dict[str, Any]
 
     sv = SymbolicVerifier(provider=args.provider, model=args.model, pass_givens=args.pass_givens)
     out = sv.synthesize_with_unit_tests(ps, sols, max_attempts=args.max_attempts)
+    failed = [a for a in out["attempts"] if a["source"].startswith("llm_synthesis_failed")]
+    if failed:  # a request error (e.g. no credit left) is not the model's mistake: retry on the next run
+        raise RuntimeError(failed[-1]["failures"][0])
     raw_code = out["attempts"][0]["code"]
     raw = sv.execute_verifier_batch(raw_code, sols, puzzle_state=ps)
     final = (
@@ -121,8 +124,9 @@ def main() -> None:
     MultiProviderLLMRouter.request_timeout_s = args.timeout
 
     if args.out is None:
+        level = "" if args.reasoning_effort == "low" else f"_{args.reasoning_effort}"  # one file per level
         args.out = str(BACKEND_DIR / "results" / "experiments" / args.game / args.tier
-                       / f"symverify_{'givens' if args.pass_givens else 'ablation'}__{slug(args.model)}.jsonl")
+                       / f"symverify_{'givens' if args.pass_givens else 'ablation'}{level}__{slug(args.model)}.jsonl")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     finished = done_keys(out_path)

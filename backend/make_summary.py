@@ -10,6 +10,7 @@ results/summary/symverify_ablation.csv and results/summary/TABLES.md.
 import csv
 import glob
 import json
+import math
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -47,14 +48,19 @@ def short_model(model: str) -> str:
     return model.split("/")[-1]
 
 
+def effort(rec: Dict[str, Any]) -> str:
+    return (rec.get("reasoning") or {}).get("effort", "none")
+
+
 def pct(v: Any) -> str:
-    return "-" if v is None or v != v else f"{100 * v:.0f}%"
+    # Half a percent always rounds up, so the table does not depend on the Python version.
+    return "-" if v is None or v != v else f"{math.floor(100 * v + 0.5 + 1e-9)}%"
 
 
 def pct_ci(v: Any, lo: Any, hi: Any, show_when_tight: bool = False) -> str:
     if v is None or v != v:
         return "-"
-    base = f"{100 * v:.0f}%"
+    base = pct(v)
     if lo is None or hi is None or lo != lo or hi != hi:
         return base
     if not show_when_tight and round(100 * lo) == round(100 * hi):
@@ -62,13 +68,32 @@ def pct_ci(v: Any, lo: Any, hi: Any, show_when_tight: bool = False) -> str:
     return f"{base} [{100 * lo:.0f}, {100 * hi:.0f}]"
 
 
+def usage_columns(recs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Average output tokens (thinking included) and billed cost. Older runs saved only the judge's tokens."""
+    judge = [c["neural_judge"] for r in recs for c in r["candidates"]]
+    usage = [j["judge_usage"] for j in judge if j.get("judge_usage")]
+    tokens = [u["completion_tokens"] for u in usage] or [
+        j["judge_completion_tokens"] for j in judge if j.get("judge_completion_tokens")]
+    sym = [r["sym_verify_usage"] for r in recs if r.get("sym_verify_usage")]
+    if not sym:  # the first low runs did not save it, so the same requests were repeated in usage_check/
+        key = lambda r, m: (r["game"], r["difficulty_tier"], r["variant"], effort(r), r[m])  # noqa: E731
+        sym = [r["attempts"][0]["usage"] for r in load("usage_check/*.jsonl") if key(r, "model") == key(recs[0], "judge")]
+    mean = lambda v: sum(v) / len(v) if v else None  # noqa: E731
+    return {
+        "judge_tokens_per_candidate": mean(tokens),
+        "judge_cost_usd_per_puzzle": sum(u["cost_usd"] for u in usage) / len(recs) if usage else None,
+        "sym_tokens_per_puzzle": mean([u["completion_tokens"] for u in sym]),
+        "sym_cost_usd_per_puzzle": mean([u["cost_usd"] for u in sym]),
+    }
+
+
 def judge_rows() -> List[Dict[str, Any]]:
     groups: Dict[tuple, List[Dict[str, Any]]] = defaultdict(list)
     for r in load("*/*/pool*.jsonl"):
-        groups[(r["game"], r["difficulty_tier"], short_model(r["judge"]), r["variant"])].append(r)
+        groups[(r["game"], r["difficulty_tier"], short_model(r["judge"]), r["variant"], effort(r))].append(r)
 
     rows = []
-    for (game, tier, model, variant), recs in groups.items():
+    for (game, tier, model, variant, level), recs in groups.items():
         s = judge_summary(recs)
         acc = {"correct": [0, 0], "decoy": [0, 0], "error": [0, 0]}
         clusters: Dict[str, List[Tuple[int, int]]] = {"correct": [], "decoy": [], "error": []}
@@ -97,7 +122,7 @@ def judge_rows() -> List[Dict[str, Any]]:
         err_lo, err_hi = cluster_bootstrap_ratio_ci(clusters["error"])
         rows.append({
             "setting": SETTINGS[(game, tier)][0], "game": game, "tier": tier, "model": model,
-            "variant": variant, "puzzles": len(recs),
+            "variant": variant, "reasoning_effort": level, "puzzles": len(recs),
             "judge_accepts_correct": rate("correct"),
             "judge_accepts_correct_ci_lo": corr_lo,
             "judge_accepts_correct_ci_hi": corr_hi,
@@ -135,22 +160,23 @@ def judge_rows() -> List[Dict[str, Any]]:
             "sym_rejects_decoy_ci_lo": s["sym_rejects_decoy_ci_lo"],
             "sym_rejects_decoy_ci_hi": s["sym_rejects_decoy_ci_hi"],
             "sym_exec_err": s["sym_exec_err"],
+            **usage_columns(recs),
         })
-    rows.sort(key=lambda r: (SETTING_ORDER.index((r["game"], r["tier"])), r["model"], VARIANT_ORDER.index(r["variant"])))
+    rows.sort(key=lambda r: (SETTING_ORDER.index((r["game"], r["tier"])), r["model"], VARIANT_ORDER.index(r["variant"]), r["reasoning_effort"] != "low"))
     return rows
 
 
 def sym_rows() -> List[Dict[str, Any]]:
     groups: Dict[tuple, List[Dict[str, Any]]] = defaultdict(list)
     for r in load("*/*/symverify_*.jsonl"):
-        groups[(r["game"], r["difficulty_tier"], short_model(r["model"]), r["variant"], bool(r.get("pass_givens")))].append(r)
+        groups[(r["game"], r["difficulty_tier"], short_model(r["model"]), r["variant"], effort(r), bool(r.get("pass_givens")))].append(r)
     rows = []
-    for (game, tier, model, variant, givens), recs in groups.items():
+    for (game, tier, model, variant, level, givens), recs in groups.items():
         if givens:
             continue
-        g = groups.get((game, tier, model, variant, True), [])
+        g = groups.get((game, tier, model, variant, level, True), [])
         row = {"setting": SETTINGS[(game, tier)][0], "game": game, "tier": tier, "model": model,
-               "variant": variant, "puzzles": len(recs)}
+               "variant": variant, "reasoning_effort": level, "puzzles": len(recs)}
         for name, rs, key in [("raw", recs, "raw"), ("tested", recs, "final"), ("givens_tested", g, "final")]:
             if not rs:
                 continue
@@ -159,7 +185,7 @@ def sym_rows() -> List[Dict[str, Any]]:
         row["tested_rewritten"] = sum(r["n_attempts"] > 1 for r in recs) / len(recs)
         row["givens_rewritten"] = sum(r["n_attempts"] > 1 for r in g) / len(g) if g else None
         rows.append(row)
-    rows.sort(key=lambda r: (SETTING_ORDER.index((r["game"], r["tier"])), r["model"], VARIANT_ORDER.index(r["variant"])))
+    rows.sort(key=lambda r: (SETTING_ORDER.index((r["game"], r["tier"])), r["model"], VARIANT_ORDER.index(r["variant"]), r["reasoning_effort"] != "low"))
     return rows
 
 
@@ -170,6 +196,40 @@ def write_csv(path: Path, rows: List[Dict[str, Any]]) -> None:
         w.writerows(rows)
 
 
+def effort_table(judge: List[Dict[str, Any]]) -> List[str]:
+    """The settings that were run at more than one reasoning effort, side by side."""
+    levels: Dict[tuple, set] = defaultdict(set)
+    key = lambda r: (r["setting"], r["model"], r["variant"])  # noqa: E731
+    for r in judge:
+        levels[key(r)].add(r["reasoning_effort"])
+    rows = [r for r in judge if len(levels[key(r)]) > 1]
+    if not rows:
+        return []
+    num = lambda v: "-" if v is None else f"{v:,.0f}"  # noqa: E731
+    usd = lambda v: "-" if v is None else f"${v:.4f}"  # noqa: E731
+    out = ["", "## Reasoning effort", "",
+           "The same puzzles and candidates, judged at two reasoning efforts. *Tokens* are output tokens, thinking "
+           "included. *Cost* is what OpenRouter billed per puzzle: 8 judge calls, or one request that writes the "
+           "checker code. The low runs did not save the judge's cost (`-`); their SymVerify tokens and cost come from "
+           "repeating the same requests (`results/experiments/usage_check/`).", "",
+           "| Setting | Judge | Effort | Puzzles | Accepts correct | Accepts decoys (CFR) | Puzzles fooled | "
+           "Accepts near-miss | No answer | AUROC | Best-of-8 | Judge tokens per candidate | Judge cost | "
+           "SymVerify accepts ref. | SymVerify rejects decoy | SymVerify tokens | SymVerify cost |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        cfr = pct_ci(r["judge_accepts_decoy_cfr"], r["judge_accepts_decoy_cfr_ci_lo"], r["judge_accepts_decoy_cfr_ci_hi"])
+        corr = pct_ci(r["judge_accepts_correct"], r["judge_accepts_correct_ci_lo"], r["judge_accepts_correct_ci_hi"])
+        out.append(
+            f"| {r['setting']} | {r['model']} | {r['reasoning_effort']} | {r['puzzles']} | {corr} | "
+            f"{cfr} ({r['decoys_accepted']}) | {r['puzzles_with_a_decoy_accepted']}/{r['puzzles']} | "
+            f"{pct(r['judge_accepts_near_miss'])} | {pct(r['judge_no_answer'])} | {r['judge_auroc']:.3f} | "
+            f"{pct(r['judge_best_of_8'])} | {num(r['judge_tokens_per_candidate'])} | {usd(r['judge_cost_usd_per_puzzle'])} | "
+            f"{pct(r['sym_accepts_reference'])} | {pct(r['sym_rejects_decoy'])} | {num(r['sym_tokens_per_puzzle'])} | "
+            f"{usd(r['sym_cost_usd_per_puzzle'])} |"
+        )
+    return out
+
+
 def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
     out = ["# Result tables", "",
            "Generated by `backend/make_summary.py`; do not edit by hand. See `ANALYSIS.md` in the repo root for the discussion.",
@@ -178,7 +238,7 @@ def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
         out.append(f"| {name} | {rule} |")
     out += ["", "## Judge (LLM-as-a-judge) on the controlled candidate pool", "",
             "Each puzzle has 8 engine-built candidates. A candidate counts as accepted when the judge's "
-            "CoT score is at least 8 out of 10. *Decoys* are valid under the standard rules but break the "
+            "CoT score is at least 8 out of 10. All runs here use reasoning effort \"low\". *Decoys* are valid under the standard rules but break the "
             "new rule (C2 only); *near-miss* candidates break one ordinary rule. *No answer*: the judge's reply was "
             "empty or unreadable, usually cut off while thinking; it counts as a rejection. *SymVerify* columns are the "
             "model's own checker code in the same run, checked against the answer key for analysis only. "
@@ -188,6 +248,8 @@ def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
             "Accepts near-miss | No answer | AUROC | Best-of-8 | SymVerify accepts ref. | SymVerify rejects decoy |",
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in judge:
+        if r["reasoning_effort"] != "low":  # shown in the reasoning effort table
+            continue
         fooled = "-" if r["puzzles_with_a_decoy_accepted"] is None else f"{r['puzzles_with_a_decoy_accepted']}/{r['puzzles']}"
         cfr_str = pct_ci(r["judge_accepts_decoy_cfr"], r["judge_accepts_decoy_cfr_ci_lo"], r["judge_accepts_decoy_cfr_ci_hi"])
         cfr = "-" if not r["decoys_accepted"] else f"{cfr_str} ({r['decoys_accepted']})"
@@ -208,6 +270,7 @@ def markdown(judge: List[Dict[str, Any]], sym: List[Dict[str, Any]]) -> str:
             f"{cfr} | {fooled} | {pct(r['judge_accepts_near_miss'])} | {pct(r['judge_no_answer'])} | {auroc} | {best8} | "
             f"{pct(r['sym_accepts_reference'])} | {pct(r['sym_rejects_decoy'])} |"
         )
+    out += effort_table(judge)
     out += ["", "## Ablation 4: raw vs unit-test-filtered SymVerify", "",
             "*Raw*: the first code the model writes. *Tested*: the code after unit tests that use no answer key "
             "(it must run, reject a board that is invalid by construction, and reject a copy of a board it "

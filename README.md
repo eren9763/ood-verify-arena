@@ -94,8 +94,9 @@ python analyze_results.py "results/experiments/sudoku/*/*.jsonl" --csv results/s
 - `run_symverify_ablation.py` runs Ablation 4 on the same pools: the raw SymVerify code vs the code after unit tests that use no answer key (it must run, reject a board that is invalid by construction, and reject a copy of an accepted board with one given fact broken); a failed test makes the model rewrite the code, up to 3 attempts. `--pass-givens` calls the code as `verify_solution(state, puzzle)` with the given cells, targets and hints, so the model does not copy them by hand. Summarize with `analyze_symverify_ablation.py`.
 - `analyze_rule_coverage.py` runs every saved anti-knight and anti-king checker and counts the ones that check the rule in only half of the directions.
 - `rejudge_unreadable.py` repairs judge replies that could not be read in files written before the judge retried them by itself.
+- `analyze_effort.py` compares reasoning effort `low` and `high` on the same anti-knight puzzles.
 - `make_summary.py` rebuilds all result tables in `backend/results/summary/` (`TABLES.md` and CSVs). The findings are discussed in [`ANALYSIS.md`](ANALYSIS.md).
-- `--reasoning-effort` (default `low`) sets the same OpenRouter thinking level for every model and call. `--min-max-tokens` (default 8192) keeps long thinking from cutting off the answer.
+- `--reasoning-effort` (default `low`) sets the same OpenRouter thinking level for every model and call. Each level gets its own output file, and a run refuses to write into a file of another level. `--min-max-tokens` (default 8192) keeps long thinking from cutting off the answer.
 - `--budget-usd` stops starting new puzzles once the run has spent that much on the OpenRouter key.
 
 - Every candidate is saved (one JSON line per puzzle). Re-running a command resumes where it stopped.

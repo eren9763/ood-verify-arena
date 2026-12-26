@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from engines import BattleshipEngine, SudokuEngine, ZebraEngine
 from sandbox_exec import DEFAULT_TIMEOUT_S, run_verifier_batch_isolated, run_verifier_inline
-from verifiers.llm_router import MultiProviderLLMRouter, strip_reasoning_and_fences
+from verifiers.llm_router import MultiProviderLLMRouter, add_usage, strip_reasoning_and_fences
 
 _SYM_ENGINES = {
     "sudoku": SudokuEngine(),
@@ -36,6 +36,8 @@ class SymbolicVerifier:
         self.api_key = api_key
         self.base_url = base_url
         self.router = MultiProviderLLMRouter()
+        # Tokens and cost of the last request that wrote code (None before the first one).
+        self.last_usage: Optional[Dict[str, Any]] = None
         # Code written by `_synthesize_deterministic` is ours, so it can run in-process.
         self._trusted_codes: set = set()
 
@@ -247,6 +249,7 @@ class SymbolicVerifier:
         feedback: Optional[str] = None
         previous: Optional[str] = None
         for _ in range(max_attempts):
+            self.last_usage = None
             try:
                 code = self._synthesize_live_llm(puzzle_state, feedback=feedback, previous_code=previous)
                 source = f"llm_autoformalized ({self.provider}/{self.model})"
@@ -257,7 +260,7 @@ class SymbolicVerifier:
                 failures = [f"synthesis failed: {reason}"]
             else:
                 failures = self.unit_test_verifier(code, puzzle_state, candidate_solutions)
-            attempts.append({"code": code, "source": source, "failures": failures})
+            attempts.append({"code": code, "source": source, "failures": failures, "usage": self.last_usage})
             if not failures:
                 break
             if source.startswith("llm_autoformalized"):
@@ -328,7 +331,7 @@ class SymbolicVerifier:
                 f"{feedback}\n"
                 "Fix it and return the complete corrected function."
             )
-        raw = self.router.complete(
+        tel = self.router.complete_with_telemetry(
             provider=self.provider,
             model=self.model,
             system_prompt=system_prompt,
@@ -338,7 +341,8 @@ class SymbolicVerifier:
             temperature=0.0,
             max_tokens=token_budget,
         )
-        return strip_reasoning_and_fences(raw)
+        self.last_usage = add_usage(None, tel)
+        return strip_reasoning_and_fences(tel["content"])
 
     def _synthesize_deterministic(self, puzzle_state: Dict[str, Any]) -> str:
         game = puzzle_state["game"]

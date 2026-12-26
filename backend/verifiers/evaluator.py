@@ -376,6 +376,7 @@ def evaluate_candidate_pool(
         "metrics": metrics,
         "sym_verify_code": sym_code,
         "sym_verify_source": sym_source,
+        "sym_verify_usage": sym_verifier.last_usage,
         "candidates": evaluated_candidates,
     }
 

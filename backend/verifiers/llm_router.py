@@ -44,6 +44,12 @@ OPENAI_EXCLUDED_SUBSTRINGS = (
 )
 
 
+def add_usage(total: Optional[Dict[str, Any]], tel: Dict[str, Any]) -> Dict[str, Any]:
+    """Adds one request's tokens and cost to a running total (None starts a new one)."""
+    keys = ("prompt_tokens", "completion_tokens", "reasoning_tokens", "cost_usd")
+    return {k: ((total or {}).get(k) or 0) + (tel.get(k) or 0) for k in keys}
+
+
 def strip_reasoning_and_fences(text: str) -> str:
     """
     Removes <think>...</think> reasoning blocks (e.g. DeepSeek-R1 / QwQ)
@@ -519,6 +525,7 @@ class MultiProviderLLMRouter:
             "prompt_tokens": int(p_tok) if p_tok is not None else None,
             "completion_tokens": int(c_tok) if c_tok is not None else None,
             "reasoning_tokens": int(r_tok) if r_tok is not None else None,
+            "cost_usd": getattr(usage, "cost", None),  # what OpenRouter billed for this request
         }
 
     def _call_openai_compatible(

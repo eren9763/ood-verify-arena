@@ -1,23 +1,27 @@
 # Analysis: do LLM verifiers break when the rules change?
 
-Status as of 22 December 2026. Every number here comes from live runs saved under
+Status as of 26 December 2026. Every number here comes from live runs saved under
 `backend/results/experiments/`. The full tables are in
 [`backend/results/summary/TABLES.md`](backend/results/summary/TABLES.md), with CSV copies next to it.
 Regenerate them with `python make_summary.py` (run it from `backend/`).
 
 ## Short version
 
-1. **One rule change fools all four judges: the anti-knight rule on 9x9 Sudoku.** GPT-6 Luna accepted 27%
-   of the old-rule decoys, Qwen 4 35B 12%, Claude Haiku 5.5 11% and Mistral 5 Flash 5%.
-2. **How often other rules fool a judge depends on the model.** Haiku was fooled by nothing else. Qwen
+1. **One rule change fools all four judges: the anti-knight rule on 9x9 Sudoku.** At low reasoning effort,
+   GPT-6 Luna accepted 27% of the old-rule decoys, Qwen 4 35B 12%, Claude Haiku 5.5 11% and Mistral 5
+   Flash 5%.
+2. **More thinking fixes most of this.** At high reasoning effort the four judges accepted 1–4%. Judging a
+   puzzle then costs 6 to 9 times as much as writing its checker code.
+3. **How often other rules fool a judge depends on the model.** Haiku was fooled by nothing else. Qwen
    accepted some decoys in every setting, even 13% on 4x4 Sudoku with a very simple new rule.
-3. **Harder puzzles and new symbols matter much less than a new rule.** Fewer given cells (B) and Greek
+4. **Harder puzzles and new symbols matter much less than a new rule.** Fewer given cells (B) and Greek
    letters (C1) barely changed the judges.
-4. **SymVerify removes almost all of the correlated failure.** The checker code of the four models
+5. **SymVerify removes almost all of the correlated failure.** The checker code of the four models
    rejected 3,428 of 3,440 decoys. The judges of the same models accepted 162 of them.
-5. **But the checker code can have a blind spot too.** Qwen's anti-knight code looked at only half of the
-   knight's moves in 22–50% of the puzzles. Our unit tests do not catch this.
-6. **SymVerify's other main error is copying.** In the Sudoku part of Ablation 4, every correct answer that
+6. **But the checker code can have a blind spot too.** Qwen's anti-knight code looked at only half of the
+   knight's moves in 22–50% of the puzzles. Our unit tests do not catch this, and more thinking did not
+   fix it.
+7. **SymVerify's other main error is copying.** In the Sudoku part of Ablation 4, every correct answer that
    the tested code still rejected was rejected because a given number was copied wrongly into the code.
    Passing the givens as an input fixes this.
 
@@ -36,7 +40,7 @@ Regenerate them with `python make_summary.py` (run it from `backend/`).
   CoT score is at least 8 out of 10.
 - **CFR (correlated failure rate).** The share of decoys the judge accepts.
 - **Models.** Claude Haiku 5.5, GPT-6 Luna, Qwen 4 35B (`qwen4-35b-a3b`) and Mistral 5 Flash, on the same
-  400 puzzles each, through OpenRouter with reasoning effort "low". The output limit was at least 8192
+  400 puzzles each, through OpenRouter with reasoning effort "low" (section 6 compares it with "high"). The output limit was at least 8192
   tokens for Haiku and GPT and 16384 for Mistral and Qwen (the first 16 Qwen anti-knight puzzles used
   8192). No Haiku or GPT reply was cut off, so the lower limit did not affect them.
 - **Settings** (C2 is the rule change):
@@ -179,7 +183,43 @@ givens) because of the half-checked rule described above.
     "ships touching", or fails to see a ship as one straight line.
   - Zebra (Qwen 9 puzzles, GPT 2): it reads or compares some of the numbered clues wrongly.
 
-### 6. Models we tried and dropped
+### 6. More thinking fixes most of the judge's failures, but not the blind spot in the code
+
+All results above use reasoning effort "low". We repeated the anti-knight setting, the only one that fools
+all four judges, with effort "high": the same 40 puzzles, the same candidates, the same prompts. *p* is a
+paired sign-flip test over puzzles (`analyze_effort.py`).
+
+| | Haiku | GPT | Qwen | Mistral |
+|---|---|---|---|---|
+| Judge accepts decoys, low | 11% (18/160) | 27% (43/160) | 12% (19/160) | 5% (8/160) |
+| Judge accepts decoys, high | 3% (5/160) | 1% (2/160) | 4% (6/160) | 1% (2/160) |
+| *p* | 0.006 | < 0.001 | 0.004 | 0.07 |
+| Judge accepts correct answers, low / high | 100% / 100% | 94% / 99% | 100% / 99% | 93% / 98% |
+| Best-of-8, low / high | 90% / 98% | 67% / 97% | 85% / 95% | 90% / 98% |
+| Judge output tokens per candidate, low / high | 2,181 / 3,238 | 885 / 2,254 | 2,804 / 3,444 | 1,657 / 3,305 |
+
+- **Most of the failure is a lack of checking, not a lack of ability.** The four judges together accepted 88
+  of 640 decoys at low effort and 15 at high effort, for 1.2 to 2.5 times as many output tokens. GPT, the
+  worst judge at low effort, gained the most.
+- **What is left looks confident.** In all 15 remaining cases the judge says that it checked the knight's
+  moves and found no equal digits, although the board has at least 8 such pairs.
+- **SymVerify does not get better at the rule.** The checker code accepted 8 of 640 decoys at low effort and
+  7 at high effort. Qwen's code covered only half of the knight's moves in 11 of 40 puzzles at high effort,
+  against 9 of 40 in each of two low runs. More thinking did not remove this blind spot.
+- **At high effort the judge is about as accurate as SymVerify.** It accepts 15 of 640 decoys and 316 of 320
+  correct answers; the code accepts 7 and 312.
+- **The difference is the cost.** The judge needs one request per candidate, SymVerify one per puzzle. With 8
+  candidates, judging a puzzle at high effort cost 6 to 9 times as much as writing its checker at high
+  effort, and 12 to 17 times as much as writing it at low effort (billed by OpenRouter). With a single
+  candidate the two cost about the same.
+
+| Billed cost per puzzle (US cents) | Haiku | GPT | Qwen | Mistral |
+|---|---|---|---|---|
+| Judge, high (8 candidates) | 1.37 | 0.96 | 0.66 | 0.85 |
+| SymVerify, high | 0.19 | 0.15 | 0.09 | 0.09 |
+| SymVerify, low | 0.11 | 0.07 | 0.05 | 0.05 |
+
+### 7. Models we tried and dropped
 
 - **Qwen 3.5 9B** was run on 4x4 only. It judged reasonably well (AUROC 0.93–0.99, 0% of decoys accepted),
   but its SymVerify code accepted the reference solution in only 0–13% of the puzzles: it was often empty
@@ -193,8 +233,8 @@ givens) because of the half-checked rule described above.
 ## Differences from the proposal
 
 - **Models.** We used current models (Haiku 5.5, GPT-6 Luna, Qwen 4 35B, Mistral 5 Flash) instead of
-  Qwen2.5, Llama 3.1, Llama 70B and GPT-4o-mini. Generation settings are reasoning effort "low" and
-  at least 8192 tokens, not temperature 0.7, 512 tokens and 4 examples in the prompt: the new models think
+  Qwen2.5, Llama 3.1, Llama 70B and GPT-4o-mini. Generation settings are reasoning effort "low" (and
+  "high" for one setting) and at least 8192 tokens, not temperature 0.7, 512 tokens and 4 examples in the prompt: the new models think
   before answering and get cut off at 512 tokens.
 - **Main experiment.** The results come from the controlled candidate pool (Ablation 3). The natural
   pool, where models judge their own answers, stayed a pilot, because the models solved puzzles
@@ -218,6 +258,8 @@ givens) because of the half-checked rule described above.
   than the anti-king and simple boards (random solver). Part of the difference between these rules could
   come from the boards.
 - On 4x4 the four decoys of a puzzle are copies of one board, so Qwen's 8 of 60 come from 5 puzzles.
+- "High" was run once, on one setting, 4 to 21 days after the low runs. A provider may have changed a model
+  in between.
 - Decoys are built by the engine. Real solver mistakes may look different.
 - **Unreadable judge replies.** On Zebra, Qwen sometimes sent back a solved puzzle instead of a verdict,
   or put its verdict in a list our parser could not read. For 146 candidates we either read the
@@ -232,8 +274,12 @@ givens) because of the half-checked rule described above.
   and SymVerify runs. Each line is one puzzle with all candidates, scores, code and the puzzle itself.
 - `backend/results/experiments/<game>/<tier>/symverify_ablation__<model>.jsonl` and
   `symverify_givens__<model>.jsonl`: Ablation 4.
+- `backend/results/experiments/sudoku/tier2_frontier/pool2_high__<model>.jsonl`: the same puzzles at
+  reasoning effort "high". `backend/results/experiments/usage_check/` repeats the low SymVerify requests,
+  because the first runs did not save their tokens and cost.
 - `backend/results/summary/`: tables built from the files above (`TABLES.md`, `judge_results.csv`,
   `symverify_ablation.csv`).
+- `backend/analyze_effort.py`: compares low and high effort puzzle by puzzle.
 - `backend/analyze_rule_coverage.py`: counts the checkers that cover only half of the new Sudoku rules.
 - `backend/results/archive/`: the first 9x9 pilot with a single repeated decoy. It is kept for the
   record and not used here.
@@ -245,6 +291,11 @@ python run_experiment.py --game sudoku --tier tier2_frontier --candidates engine
     --solver-provider opensource --solver-model openai/gpt-6-luna --variants C2_mechanic --seeds 0-39
 python run_symverify_ablation.py --game sudoku --tier tier2_frontier --model openai/gpt-6-luna \
     --variants C2_mechanic --seeds 0-39 [--pass-givens]
+python run_experiment.py --game sudoku --tier tier2_frontier --candidates engine \
+    --solver-provider opensource --solver-model openai/gpt-6-luna --variants C2_mechanic --seeds 0-39 \
+    --reasoning-effort high --min-max-tokens 64000 --timeout 1200 \
+    --out results/experiments/sudoku/tier2_frontier/pool2_high__openai_gpt-6-luna.jsonl
+python analyze_effort.py
 python analyze_rule_coverage.py
 python make_summary.py
 ```
